@@ -2,7 +2,6 @@
 
 A full Security Orchestration, Automation & Response (SOAR) platform built on [n8n](https://n8n.io). Ingests Splunk alerts via webhook, routes them by threat category, enriches IOCs with VirusTotal, generates AI-powered attacker narratives with Claude, notifies analysts via Slack, and auto-contains critical incidents — all in under 60 seconds.
 
-![Workflow Architecture](workflow_architecture.png)
 
 ---
 
@@ -36,7 +35,7 @@ IR-Intake  ──── validates, stamps incident ID, routes by rule_category
      ┌─────────────────────────────────────────┐
      │  SVC-VirusTotalLookup                   │
      │  SVC-ClaudeEnrichment                   │
-     │  SVC-SlackNotify                         │
+     │  SVC-SlackNotify                        │
      │  SVC-ContainmentQueue                   │
      └─────────────────────────────────────────┘
 ```
@@ -135,11 +134,6 @@ Search every `.json` file and replace these strings with your actual values:
 | `SOC_LEAD_ID` | Slack user group ID for SOC lead |
 | `SOC_TEAM_ID` | Slack user group ID for SOC team |
 
-You can use the included helper script to patch all files at once:
-
-```bash
-python patch_workflows.py
-```
 
 ### 5. Import Workflows (order matters)
 
@@ -206,16 +200,6 @@ index=security_automation sourcetype="n8n:soar:incident"
 ```
 
 Any rule with `fp_rate > 30%` should have auto-execution disabled and replaced with a manual approval gate.
-
----
-
-## Documentation
-
-| File | Contents |
-|------|----------|
-| [INSTALL.md](INSTALL.md) | Step-by-step build guide from scratch |
-| [SETUP.md](SETUP.md) | Quick reference for credentials and placeholders |
-| [SPLUNK_ALERT_CONFIGS.md](SPLUNK_ALERT_CONFIGS.md) | Webhook JSON payload for all 23 Splunk detection rules |
 
 ---
 
