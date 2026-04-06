@@ -1,0 +1,514 @@
+{
+  "name": "IR-PrivilegeEscalation",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "trigger-001",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.rule_id }}",
+              "rightValue": "mimikatz_usage",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "switch-rule",
+      "name": "Route by Rule ID",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        460,
+        400
+      ],
+      "notes": "3 outputs: mimikatz_usage | unauthorized_admin_account | service_creation_privesc (default)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-VirusTotalLookup",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { ioc_type: 'hash', ioc_value: ($json.fields.process_hashes || [])[0] || 'unknown' } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "vt-hash",
+      "name": "VT: Process Hash Lookup",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        700,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dwineventlog EventCode%3D4624 ComputerName%3D{{ $('Execute Workflow Trigger').first().json.fields.src_ip }} earliest%3D-4h%40h | dedup Account_Name | table Account_Name Logon_Type | head 20&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-active-users",
+      "name": "Splunk: Active Users on Host (4h)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        340
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-api-key",
+          "name": "Splunk API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dwineventlog EventCode%3D4624 Account_Name%3D{{ $('Execute Workflow Trigger').first().json.fields.new_account || 'unknown' }} earliest%3D-24h%40h | head 5&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-new-acct-logins",
+      "name": "Splunk: New Account Login Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        480
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-api-key",
+          "name": "Splunk API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dwineventlog src_ip%3D{{ $('Execute Workflow Trigger').first().json.fields.src_ip }} earliest%3D-2h%40h | stats count by rule_name | head 10&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-correlated-alerts",
+      "name": "Splunk: Correlated Alerts (2h)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        620
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-api-key",
+          "name": "Splunk API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "waitForAll",
+        "options": {}
+      },
+      "id": "merge-tier1",
+      "name": "Merge Tier 1 Enrichment",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        940,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const alert = $('Execute Workflow Trigger').first().json;\nconst vtResult = $('VT: Process Hash Lookup').first().json || {};\nconst activeUsersData = $('Splunk: Active Users on Host (4h)').first().json || {};\nconst newAcctLogins = $('Splunk: New Account Login Check').first().json || {};\nconst correlatedAlerts = $('Splunk: Correlated Alerts (2h)').first().json || {};\n\nconst fields = alert.fields || {};\nconst src_ip = fields.src_ip || 'unknown';\nconst detection_type = fields.detection_type || alert.rule_id;\nconst process_names = Array.isArray(fields.process_names) ? fields.process_names.join(', ') : (fields.process_names || 'unknown');\nconst commands = Array.isArray(fields.commands) ? fields.commands.slice(0, 3).join(' | ') : (fields.commands || 'none');\nconst users = Array.isArray(fields.users) ? fields.users.join(', ') : (fields.users || 'unknown');\nconst time_delta = fields.time_delta || 'unknown';\nconst suspicious_name = fields.suspicious_name ? 'Yes' : 'No';\n\n// Active users on host\nconst activeUsers = activeUsersData.results ? activeUsersData.results.map(r => r.Account_Name).join(', ') : 'unknown';\nconst domainAdmins = fields.domain_admins_present ? 'YES \u2014 HIGH RISK' : 'No domain admins detected';\n\n// New account login check\nconst newAcctHasLoggedIn = newAcctLogins.results && newAcctLogins.results.length > 0;\n\n// Correlated alert count\nconst correlatedCount = correlatedAlerts.results ? correlatedAlerts.results.length : 0;\nconst correlated_summary = correlatedCount > 0 ? `${correlatedCount} other alert types from this host in last 2h` : 'No correlated alerts';\n\nconst ioc_rows = [\n  { label: 'Source Host', value: src_ip },\n  { label: 'Detection Method', value: detection_type },\n  { label: 'Process/Tool', value: process_names },\n  { label: 'VT Hash Score', value: `${vtResult.vt_emoji || ''} ${vtResult.vt_score || 'N/A'}/100 (${vtResult.vt_reputation || 'unknown'})` },\n  { label: 'Active Users on Host', value: activeUsers },\n  { label: 'Domain Admins Present', value: domainAdmins },\n  { label: 'Correlated Alerts', value: correlated_summary }\n];\n\n// Add rule-specific fields\nif (alert.rule_id === 'unauthorized_admin_account') {\n  ioc_rows.push({ label: 'Time: Create\u2192Admin', value: `${time_delta}s` });\n  ioc_rows.push({ label: 'Suspicious Name', value: suspicious_name });\n  ioc_rows.push({ label: 'New Account Used?', value: newAcctHasLoggedIn ? '\u26a0\ufe0f YES \u2014 account was used' : 'Not yet used' });\n}\n\nconst alert_context_block = `ALERT CONTEXT:\nRule: ${alert.rule_id}\nDetection Method: ${detection_type}\nHost: ${src_ip}\nProcess/Tool Detected: ${process_names}\nCommands: ${commands}\nUser Accounts Active on Host: ${activeUsers}\nDomain Admin Accounts Present: ${domainAdmins}\nTime Since Initial Compromise (if known): ${time_delta}\nRelated Alerts on This Host (last 2h): ${correlated_summary}`;\n\nconst task_instruction = `TASK: A privilege escalation attempt has been detected. This may indicate the attacker is preparing for a major impact action (ransomware, data exfil, backdoor).\nTell me:\n1. What credentials or access may now be compromised?\n2. What is the blast radius if those credentials are immediately weaponized?\n3. What does the sequence of events suggest about the attacker's specific playbook?\n4. Is this consistent with known ransomware precursor behavior?`;\n\n// Containment per rule\nconst containment_actions = [];\nconst pending_containment_actions = [];\nconst containment_taken = [];\nconst manual_actions = [];\n\nif (alert.rule_id === 'mimikatz_usage') {\n  // Critical: immediate, no gate\n  containment_actions.push(\n    { id: 'edr_isolate', type: 'edr_isolate', label: '\ud83d\udd12 Isolate Host', params: { host_ip: src_ip }, auto_execute: true },\n    { id: 'pagerduty_page', type: 'pagerduty_page', label: '\ud83d\udcdf Page SOC Lead + IC', params: {}, auto_execute: true }\n  );\n  // Disable ALL active users on host\n  if (activeUsersData.results) {\n    for (const user of activeUsersData.results.slice(0, 10)) {\n      containment_actions.push({ id: `ad_disable_${user.Account_Name}`, type: 'ad_disable', label: `\ud83d\udeab Disable ${user.Account_Name}`, params: { username: user.Account_Name }, auto_execute: true });\n    }\n  }\n  manual_actions.push(\n    `This is a P1 incident \u2014 create incident ticket and page incident commander`,\n    `Determine if credential dump succeeded \u2014 check EDR for LSASS memory reads`,\n    `Scope: which accounts need domain-wide password reset? (all accounts active on ${src_ip} in last 4h)`,\n    fields.domain_admins_present ? '\u26a0\ufe0f DOMAIN ADMINS WERE ON THIS HOST \u2014 consider domain-wide password reset and emergency Kerberos ticket revocation' : 'No domain admins present \u2014 scope limited to accounts on this host',\n    `Preserve memory forensics before decommissioning ${src_ip}`\n  );\n\n} else if (alert.rule_id === 'unauthorized_admin_account') {\n  // Critical or High based on time_delta\n  containment_actions.push(\n    { id: 'ad_disable_new', type: 'ad_disable', label: '\ud83d\udeab Disable New Account', params: { username: fields.new_account || 'unknown' }, auto_execute: true },\n    { id: 'ad_disable_creator', type: 'ad_disable', label: '\ud83d\udeab Disable Creator Account', params: { username: fields.creator || 'unknown' }, auto_execute: true }\n  );\n  if (newAcctHasLoggedIn) {\n    containment_actions.push(\n      { id: 'revoke_sessions', type: 'revoke_sessions', label: '\ud83d\udd11 Revoke New Account Sessions', params: { user_upn: fields.new_account }, auto_execute: true }\n    );\n  }\n  manual_actions.push(\n    `Verify with ${fields.creator || 'creator account owner'} if account creation was authorized`,\n    newAcctHasLoggedIn ? `\u26a0\ufe0f New account WAS used \u2014 scope all actions taken by ${fields.new_account} since creation` : 'New account was not yet used \u2014 containment likely prevented damage',\n    `Check if creator account is compromised \u2014 review ${fields.creator || 'creator'} login history`\n  );\n\n} else if (alert.rule_id === 'service_creation_privesc') {\n  // Medium/High based on suspicious_indicators\n  const suspScore = parseInt(fields.suspicious_indicators) || 0;\n  if (vtResult.vt_score > 20 || suspScore >= 5) {\n    containment_actions.push(\n      { id: 'edr_isolate', type: 'edr_isolate', label: '\ud83d\udd12 Stop & Quarantine Service', params: { host_ip: src_ip }, auto_execute: alert.severity === 'critical' },\n    );\n    if (alert.severity !== 'critical') {\n      pending_containment_actions.push({ id: 'edr_isolate', type: 'edr_isolate', label: '\ud83d\udd12 Quarantine Host (5min auto)', params: { host_ip: src_ip } });\n    }\n  }\n  manual_actions.push(\n    `Analyze the service binary \u2014 submit to sandbox if VT score is inconclusive`,\n    `Verify if this was a legitimate software install during a change window`,\n    `Hunt for the same service name/path on other hosts in the environment`\n  );\n}\n\nreturn {\n  ...alert,\n  src_ip,\n  vt_score: vtResult.vt_score,\n  vt_reputation: vtResult.vt_reputation,\n  vt_emoji: vtResult.vt_emoji,\n  vt_categories: vtResult.vt_categories,\n  vt_link: vtResult.vt_link,\n  ioc_rows,\n  alert_context_block,\n  task_instruction,\n  containment_actions,\n  pending_containment_actions,\n  containment_taken,\n  manual_actions,\n  category: 'privilege_escalation'\n};"
+      },
+      "id": "code-assemble",
+      "name": "Assemble PrivEsc Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-ClaudeEnrichment",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { category: $json.category, alert_context_block: $json.alert_context_block, task_instruction: $json.task_instruction } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "exec-claude",
+      "name": "Claude: Enrich Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const a = $('Assemble PrivEsc Context').first().json; const c = $('Claude: Enrich Alert').first().json || {}; return { ...a, claude_narrative: c.claude_narrative, claude_confidence: c.claude_confidence, claude_confidence_reason: c.claude_confidence_reason, claude_hunt_queries: c.claude_hunt_queries || [] };"
+      },
+      "id": "code-merge-claude",
+      "name": "Merge Claude Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-SlackNotify",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-slack",
+      "name": "Slack: Send Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {},
+          "conditions": [
+            {
+              "leftValue": "={{ $json.containment_actions.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        }
+      },
+      "id": "if-needs-containment",
+      "name": "Needs Containment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-ContainmentQueue",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { severity: $json.severity, actions: $json.containment_actions, incident_id: $json.incident_id, rule_id: $json.rule_id } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-containment",
+      "name": "Containment Queue",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        2040,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR-SPLUNK:8088/services/collector/event",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "event": {
+            "incident_id": "={{ $json.incident_id }}",
+            "rule_id": "={{ $json.rule_id }}",
+            "severity": "={{ $json.severity }}",
+            "src_ip": "={{ $json.src_ip }}",
+            "auto_contained": "={{ $json.containment_actions.length > 0 }}",
+            "timestamp": "={{ $json.received_at }}"
+          },
+          "sourcetype": "n8n:soar:incident",
+          "index": "security_automation"
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-splunk-hec",
+      "name": "Log Incident to Splunk HEC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1820,
+        560
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-hec-token",
+          "name": "Splunk HEC Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Route by Rule ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Rule ID": {
+      "main": [
+        [
+          {
+            "node": "VT: Process Hash Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Active Users on Host (4h)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Correlated Alerts (2h)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Process Hash Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: New Account Login Check",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Correlated Alerts (2h)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Process Hash Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Correlated Alerts (2h)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VT: Process Hash Lookup": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Splunk: Active Users on Host (4h)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Splunk: New Account Login Check": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Splunk: Correlated Alerts (2h)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge Tier 1 Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Assemble PrivEsc Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble PrivEsc Context": {
+      "main": [
+        [
+          {
+            "node": "Claude: Enrich Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: Enrich Alert": {
+      "main": [
+        [
+          {
+            "node": "Merge Claude Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Claude Results": {
+      "main": [
+        [
+          {
+            "node": "Slack: Send Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Needs Containment?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Incident to Splunk HEC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Containment?": {
+      "main": [
+        [
+          {
+            "node": "Containment Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Handles: mimikatz_usage (Critical \u2014 isolates host + disables ALL active users + pages IC), unauthorized_admin_account (High/Critical \u2014 disables both new and creator accounts), service_creation_privesc (Medium/High \u2014 quarantine based on VT score + suspicious indicator threshold)."
+  },
+  "id": "2195d4b8"
+}

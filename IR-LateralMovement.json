@@ -1,0 +1,557 @@
+{
+  "name": "IR-LateralMovement",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "trigger-001",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.rule_id }}",
+              "rightValue": "psexec_execution",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "switch-rule",
+      "name": "Route by Rule ID",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        460,
+        400
+      ],
+      "notes": "3 outputs: psexec_execution | pass_the_hash | admin_share_access (default)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-VirusTotalLookup",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { ioc_type: 'ip', ioc_value: $json.fields.src_ip } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "vt-src-ip",
+      "name": "VT: Lookup src_ip",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        700,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-ASSET-DB/api/v1/hosts/{{ $('Execute Workflow Trigger').first().json.fields.src_ip }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-asset-db",
+      "name": "Asset DB: Get Host Info",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        340
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "asset-db-key",
+          "name": "Asset DB API Key"
+        }
+      },
+      "notes": "Replace with your CMDB/asset management API. Returns: owner, department, role, business_unit, patch_level"
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dwineventlog src_ip%3D{{ $('Execute Workflow Trigger').first().json.fields.src_ip }} earliest%3D-24h%40h latest%3Dnow | stats count by rule_name | head 10&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-correlated-alerts",
+      "name": "Splunk: Correlated Alerts (24h)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        480
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-api-key",
+          "name": "Splunk API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dsysmon src_ip%3D{{ $('Execute Workflow Trigger').first().json.fields.src_ip }} EventCode%3D1 earliest%3D-1h%40h | table ParentImage Image CommandLine | head 10&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-process-tree",
+      "name": "Splunk: Process Tree (PsExec)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dwineventlog EventCode%3D4624 Account_Name%3D{{ $('Execute Workflow Trigger').first().json.fields.Account_Name }} earliest%3D-1h%40h | table _time src_ip Workstation_Name Logon_Type | head 20&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-pth-success-auths",
+      "name": "Splunk: Successful Auths (PTH)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "waitForAll",
+        "options": {}
+      },
+      "id": "merge-tier1",
+      "name": "Merge Tier 1 Enrichment",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        940,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const alert = $('Execute Workflow Trigger').first().json;\nconst vtResult = $('VT: Lookup src_ip').first().json || {};\nconst assetData = $('Asset DB: Get Host Info').first().json || {};\nconst correlatedAlerts = $('Splunk: Correlated Alerts (24h)').first().json || {};\n\nconst fields = alert.fields || {};\nconst src_ip = fields.src_ip || 'unknown';\nconst users = Array.isArray(fields.users) ? fields.users.join(', ') : (fields.users || 'unknown');\nconst unique_targets = fields.unique_targets || 0;\nconst risk_score = fields.risk_score || alert.risk_score || 0;\nconst detection_method = fields.detection_method || alert.rule_id;\nconst commands = Array.isArray(fields.commands) ? fields.commands.slice(0, 3).join(' | ') : (fields.commands || 'none');\n\n// Asset info\nconst asset_owner = assetData.owner || 'unknown';\nconst asset_role = assetData.role || 'unknown';\nconst asset_dept = assetData.department || 'unknown';\nconst user_privilege_level = assetData.user_privilege_level || 'unknown';\n\n// Correlated alerts\nconst priorAlertCount = correlatedAlerts.results ? correlatedAlerts.results.length : 0;\nconst prior_alerts_summary = priorAlertCount > 0\n  ? `${priorAlertCount} other alert types from this host in last 24h`\n  : 'No prior alerts from this host';\n\n// IOC rows\nconst ioc_rows = [\n  { label: 'Source Host', value: `${src_ip} (${asset_role}, ${asset_dept})` },\n  { label: 'Owner', value: asset_owner },\n  { label: 'User(s) Involved', value: users },\n  { label: 'Detection Method', value: detection_method },\n  { label: 'Targets', value: `${unique_targets} systems` },\n  { label: 'Commands', value: commands },\n  { label: 'Risk Score', value: `${risk_score}/100` },\n  { label: 'Prior Alerts (24h)', value: prior_alerts_summary }\n];\n\n// Rule-specific score bars for risk escalation\nconst unique_targets_num = parseInt(unique_targets) || 0;\n\n// Escalate admin_share_access if unique_targets >= 10\nlet escalated_severity = alert.severity;\nif (alert.rule_id === 'admin_share_access' && unique_targets_num >= 10) {\n  escalated_severity = 'critical';\n}\n\n// Claude context block\nconst alert_context_block = `ALERT CONTEXT:\nRule: ${alert.rule_id}\nTechnique: ${detection_method}\nSource Host: ${src_ip} \u2014 Owner: ${asset_owner}, Role: ${asset_role}, Department: ${asset_dept}\nUser Account(s) Involved: ${users} \u2014 Privilege Level: ${user_privilege_level}\nDestination(s): ${unique_targets} targets\nCommands/Actions: ${commands}\nRisk Score: ${risk_score}/100\nPrior detections from this host in last 24h: ${prior_alerts_summary}\nEDR Process Tree Summary: (see Splunk link for full process tree)`;\n\nconst task_instruction = `TASK: An attacker appears to be moving laterally through the environment.\nTell me:\n1. What phase of the attack lifecycle does this represent?\n2. What crown jewels (domain controllers, file servers, sensitive systems) is the attacker likely navigating toward?\n3. What systems are at immediate risk if this is not contained in the next 30 minutes?\n4. Does the sequence of events suggest an automated tool or a human operator?`;\n\n// Containment actions\nconst containment_actions = [];\nconst pending_containment_actions = [];\nconst containment_taken = [];\nconst manual_actions = [];\n\nif (alert.rule_id === 'pass_the_hash') {\n  // Critical \u2014 immediate auto-containment\n  containment_actions.push(\n    { id: 'edr_isolate', type: 'edr_isolate', label: '\ud83d\udd12 Isolate Host', params: { host_ip: src_ip }, auto_execute: true },\n    { id: 'ad_disable', type: 'ad_disable', label: '\ud83d\udeab Disable Account', params: { username: fields.Account_Name }, auto_execute: true },\n    { id: 'revoke_sessions', type: 'revoke_sessions', label: '\ud83d\udd11 Revoke Sessions', params: { user_upn: fields.Account_Name }, auto_execute: true },\n    { id: 'pagerduty_page', type: 'pagerduty_page', label: '\ud83d\udcdf Page On-Call', params: {}, auto_execute: true }\n  );\n  manual_actions.push(\n    `Determine if LSASS dump occurred \u2014 check Sysmon EventCode 10 on ${src_ip}`,\n    `Scope credential exposure: which systems did ${fields.Account_Name || 'account'} authenticate to in the last 7 days?`,\n    `If domain admin credentials were on ${src_ip}: initiate domain-wide password reset procedure`,\n    `Check for Mimikatz or credential dumping tools on ${src_ip}`\n  );\n\n} else if (alert.rule_id === 'psexec_execution') {\n  // High \u2014 soft gate\n  pending_containment_actions.push(\n    { id: 'edr_isolate', type: 'edr_isolate', label: '\ud83d\udd12 Isolate Host (5min auto)', params: { host_ip: src_ip } },\n    { id: 'revoke_sessions', type: 'revoke_sessions', label: '\ud83d\udd11 Revoke Kerberos Tickets', params: { user_upn: users } }\n  );\n  manual_actions.push(\n    `Verify if this PsExec use is authorized \u2014 check change management tickets`,\n    `Investigate destination hosts: were commands executed? Check Sysmon EventCode 1 on target systems`,\n    `Pull memory forensics from ${src_ip} if containment is confirmed malicious`\n  );\n\n} else if (alert.rule_id === 'admin_share_access') {\n  if (unique_targets_num >= 5) {\n    pending_containment_actions.push(\n      { id: 'firewall_block', type: 'firewall_block', label: '\ud83d\udeab Block SMB Outbound', params: { src_ip, ttl_hours: 24 } }\n    );\n  }\n  if (unique_targets_num >= 10) {\n    // Escalate \u2014 trigger pass_the_hash-level containment\n    containment_actions.push(\n      { id: 'edr_isolate', type: 'edr_isolate', label: '\ud83d\udd12 Isolate Host (escalated)', params: { host_ip: src_ip }, auto_execute: true }\n    );\n  }\n  manual_actions.push(\n    `Verify if this admin share access is authorized (patch management, backup?)`,\n    `Check if attacker wrote files to C$ or ADMIN$ shares \u2014 review file system audit logs`,\n    `Look for PsExec activity following the share access`\n  );\n}\n\nreturn {\n  ...alert,\n  severity: escalated_severity,\n  src_ip,\n  vt_score: vtResult.vt_score,\n  vt_reputation: vtResult.vt_reputation,\n  vt_emoji: vtResult.vt_emoji,\n  vt_categories: vtResult.vt_categories,\n  vt_asn: vtResult.vt_asn,\n  vt_link: vtResult.vt_link,\n  ioc_rows,\n  alert_context_block,\n  task_instruction,\n  containment_actions,\n  pending_containment_actions,\n  containment_taken,\n  manual_actions,\n  category: 'lateral_movement'\n};"
+      },
+      "id": "code-assemble",
+      "name": "Assemble LM Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-ClaudeEnrichment",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { category: $json.category, alert_context_block: $json.alert_context_block, task_instruction: $json.task_instruction } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "exec-claude",
+      "name": "Claude: Enrich Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const alertData = $('Assemble LM Context').first().json;\nconst claudeData = $('Claude: Enrich Alert').first().json || {};\nreturn { ...alertData, claude_narrative: claudeData.claude_narrative, claude_confidence: claudeData.claude_confidence, claude_confidence_reason: claudeData.claude_confidence_reason, claude_hunt_queries: claudeData.claude_hunt_queries || [] };"
+      },
+      "id": "code-merge-claude",
+      "name": "Merge Claude Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-SlackNotify",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-slack",
+      "name": "Slack: Send Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {},
+          "conditions": [
+            {
+              "leftValue": "={{ $json.containment_actions.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        }
+      },
+      "id": "if-needs-containment",
+      "name": "Needs Containment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-ContainmentQueue",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { severity: $json.severity, actions: $json.containment_actions, incident_id: $json.incident_id, rule_id: $json.rule_id } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-containment",
+      "name": "Containment Queue",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        2040,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR-SPLUNK:8088/services/collector/event",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "event": {
+            "incident_id": "={{ $json.incident_id }}",
+            "rule_id": "={{ $json.rule_id }}",
+            "severity": "={{ $json.severity }}",
+            "src_ip": "={{ $json.src_ip }}",
+            "auto_contained": "={{ $json.containment_actions.length > 0 }}",
+            "timestamp": "={{ $json.received_at }}"
+          },
+          "sourcetype": "n8n:soar:incident",
+          "index": "security_automation"
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-splunk-hec",
+      "name": "Log Incident to Splunk HEC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1820,
+        640
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-hec-token",
+          "name": "Splunk HEC Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Route by Rule ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Rule ID": {
+      "main": [
+        [
+          {
+            "node": "VT: Lookup src_ip",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Asset DB: Get Host Info",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Correlated Alerts (24h)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Process Tree (PsExec)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Lookup src_ip",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Asset DB: Get Host Info",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Correlated Alerts (24h)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Successful Auths (PTH)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Lookup src_ip",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Asset DB: Get Host Info",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Correlated Alerts (24h)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VT: Lookup src_ip": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Asset DB: Get Host Info": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Splunk: Correlated Alerts (24h)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Splunk: Process Tree (PsExec)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Splunk: Successful Auths (PTH)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge Tier 1 Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Assemble LM Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble LM Context": {
+      "main": [
+        [
+          {
+            "node": "Claude: Enrich Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: Enrich Alert": {
+      "main": [
+        [
+          {
+            "node": "Merge Claude Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Claude Results": {
+      "main": [
+        [
+          {
+            "node": "Slack: Send Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Needs Containment?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Incident to Splunk HEC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Containment?": {
+      "main": [
+        [
+          {
+            "node": "Containment Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Handles: psexec_execution (High), pass_the_hash (Critical \u2014 immediate containment), admin_share_access (Medium/High). Pass-the-hash auto-isolates host, disables account, revokes sessions, and pages on-call with no analyst gate. Admin share access auto-escalates to Critical if unique_targets >= 10."
+  },
+  "id": "c2dbe5f7"
+}

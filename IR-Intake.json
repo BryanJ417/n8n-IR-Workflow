@@ -1,0 +1,327 @@
+{
+  "name": "IR-Intake",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "splunk-alert",
+        "responseMode": "immediatelyAfterTrigger",
+        "responseData": "={{ JSON.stringify({ status: 'accepted', incident_id: $json.incident_id }) }}",
+        "responseCode": 202,
+        "responseHeaders": {
+          "entries": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "webhook-001",
+      "name": "Splunk Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "splunk-alert-intake",
+      "notes": "POST /webhook/splunk-alert \u2014 configure this URL in each Splunk alert's webhook action"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\n\n// Validate required fields\nconst required = ['rule_id', 'rule_category', 'severity', 'timestamp'];\nconst missing = required.filter(f => !body[f]);\nif (missing.length > 0) {\n  throw new Error(`Malformed Splunk payload \u2014 missing fields: ${missing.join(', ')}`);\n}\n\n// Normalize severity to lowercase controlled vocab\nconst sev = (body.severity || '').toLowerCase();\nconst validSeverities = ['critical', 'high', 'medium', 'low'];\nif (!validSeverities.includes(sev)) {\n  throw new Error(`Invalid severity value: '${body.severity}'. Must be one of: ${validSeverities.join(', ')}`);\n}\n\n// Validate rule_category\nconst validCategories = ['authentication', 'lateral_movement', 'privilege_escalation', 'persistence', 'aws_cloud', 'azure_cloud'];\nif (!validCategories.includes(body.rule_category)) {\n  throw new Error(`Invalid rule_category: '${body.rule_category}'. Must be one of: ${validCategories.join(', ')}`);\n}\n\n// Generate incident ID (IR-YYYY-NNNNN)\n// In production: use a persistent counter from a Splunk lookup or Redis\nconst year = new Date().getFullYear();\nconst seq = Math.floor(Math.random() * 90000) + 10000; // replace with real counter\nconst incident_id = `IR-${year}-${seq}`;\n\nreturn {\n  ...body,\n  severity: sev,\n  incident_id,\n  received_at: new Date().toISOString(),\n  rule_display_name: (body.rule_id || '').replace(/_/g, ' ').replace(/\\b\\w/g, c => c.toUpperCase())\n};"
+      },
+      "id": "code-validate",
+      "name": "Validate & Stamp",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.rule_category }}",
+              "rightValue": "authentication",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "switch-category",
+      "name": "Route by Category",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        680,
+        300
+      ],
+      "notes": "Switch on rule_category. Add one output per category."
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "IR-Authentication",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-auth",
+      "name": "\u2192 IR-Authentication",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        900,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "IR-LateralMovement",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-lateral",
+      "name": "\u2192 IR-LateralMovement",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        900,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "IR-PrivilegeEscalation",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-privesc",
+      "name": "\u2192 IR-PrivilegeEscalation",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        900,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "IR-Persistence",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-persistence",
+      "name": "\u2192 IR-Persistence",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        900,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "IR-Cloud",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-cloud-aws",
+      "name": "\u2192 IR-Cloud (AWS)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        900,
+        580
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "IR-Cloud",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-cloud-azure",
+      "name": "\u2192 IR-Cloud (Azure)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        900,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "channel": "#security-automation-errors",
+        "messageType": "text",
+        "message": "=\u26a0\ufe0f *IR-Intake validation error*\\nPayload rejected: {{ $json.message }}\\nTimestamp: {{ $now }}",
+        "otherOptions": {}
+      },
+      "id": "slack-error",
+      "name": "Alert: Intake Error",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        520
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-bot-token",
+          "name": "Slack Bot Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Splunk Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate & Stamp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Stamp": {
+      "main": [
+        [
+          {
+            "node": "Route by Category",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ],
+      "error": [
+        [
+          {
+            "node": "Alert: Intake Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Category": {
+      "main": [
+        [
+          {
+            "node": "\u2192 IR-Authentication",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "\u2192 IR-LateralMovement",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "\u2192 IR-PrivilegeEscalation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "\u2192 IR-Persistence",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "\u2192 IR-Cloud (AWS)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "\u2192 IR-Cloud (Azure)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": ""
+  },
+  "meta": {
+    "description": "Entry point for all Splunk alerts. Webhook URL: POST /webhook/splunk-alert. Validates payload, stamps incident_id (IR-YYYY-NNNNN), routes by rule_category to the correct category workflow (fire-and-forget, waitForSubWorkflow: false so 202 returns immediately). Errors post to #security-automation-errors."
+  },
+  "id": "2efa30c0"
+}

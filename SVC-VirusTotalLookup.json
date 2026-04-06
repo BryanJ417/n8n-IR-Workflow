@@ -1,0 +1,220 @@
+{
+  "name": "SVC-VirusTotalLookup",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "trigger-001",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ioc_type }}",
+              "rightValue": "ip",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "switch-001",
+      "name": "Route by IOC Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://www.virustotal.com/api/v3/ip_addresses/{{ $json.ioc_value }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-vt-ip",
+      "name": "VT IP Lookup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        180
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vt-api-key",
+          "name": "VirusTotal API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://www.virustotal.com/api/v3/files/{{ $json.ioc_value }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-vt-hash",
+      "name": "VT Hash Lookup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        320
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vt-api-key",
+          "name": "VirusTotal API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://www.virustotal.com/api/v3/domains/{{ $json.ioc_value }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-vt-domain",
+      "name": "VT Domain Lookup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        460
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "vt-api-key",
+          "name": "VirusTotal API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize VT response across IP / hash / domain lookups\nconst input = $input.first().json;\nconst iocValue = $('Execute Workflow Trigger').first().json.ioc_value;\nconst iocType = $('Execute Workflow Trigger').first().json.ioc_type;\n\nlet malicious = 0;\nlet suspicious = 0;\nlet harmless = 0;\nlet undetected = 0;\nlet score = 0;\nlet categories = [];\nlet tags = [];\nlet country = 'unknown';\nlet asn = 'unknown';\nlet error = null;\n\nif (input.error) {\n  error = input.error.message || 'VT lookup failed';\n} else if (input.data && input.data.attributes) {\n  const attr = input.data.attributes;\n  const stats = attr.last_analysis_stats || {};\n  malicious = stats.malicious || 0;\n  suspicious = stats.suspicious || 0;\n  harmless = stats.harmless || 0;\n  undetected = stats.undetected || 0;\n  const total = malicious + suspicious + harmless + undetected;\n  score = total > 0 ? Math.round(((malicious + suspicious) / total) * 100) : 0;\n  categories = Object.values(attr.categories || {});\n  tags = attr.tags || [];\n  country = attr.country || 'unknown';\n  asn = attr.asn ? `AS${attr.asn}` : 'unknown';\n}\n\n// Reputation label\nlet reputation = 'clean';\nif (score >= 70) reputation = 'malicious';\nelse if (score >= 30) reputation = 'suspicious';\nelse if (score > 0) reputation = 'low-risk';\n\n// Slack-friendly color emoji\nlet emoji = score >= 70 ? '\ud83d\udd34' : score >= 30 ? '\ud83d\udfe0' : '\ud83d\udfe2';\n\nreturn {\n  ioc_value: iocValue,\n  ioc_type: iocType,\n  vt_score: score,\n  vt_reputation: reputation,\n  vt_emoji: emoji,\n  vt_malicious: malicious,\n  vt_suspicious: suspicious,\n  vt_categories: categories.slice(0, 5).join(', ') || 'none',\n  vt_tags: tags.slice(0, 5).join(', ') || 'none',\n  vt_country: country,\n  vt_asn: asn,\n  vt_error: error,\n  vt_link: `https://www.virustotal.com/gui/${iocType === 'ip' ? 'ip-address' : iocType === 'hash' ? 'file' : 'domain'}/${iocValue}`\n};"
+      },
+      "id": "code-normalize",
+      "name": "Normalize VT Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Route by IOC Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by IOC Type": {
+      "main": [
+        [
+          {
+            "node": "VT IP Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT Hash Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT Domain Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VT IP Lookup": {
+      "main": [
+        [
+          {
+            "node": "Normalize VT Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VT Hash Lookup": {
+      "main": [
+        [
+          {
+            "node": "Normalize VT Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VT Domain Lookup": {
+      "main": [
+        [
+          {
+            "node": "Normalize VT Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Shared sub-workflow: accepts { ioc_type: 'ip'|'hash'|'domain', ioc_value: string } and returns normalized VT enrichment JSON. Call via Execute Workflow node from any category workflow."
+  },
+  "id": "e266441f"
+}

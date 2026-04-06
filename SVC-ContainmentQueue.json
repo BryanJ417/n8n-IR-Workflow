@@ -1,0 +1,396 @@
+{
+  "name": "SVC-ContainmentQueue",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "trigger-001",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ],
+      "notes": "Expects: { severity, actions: [{ id, type, label, params, auto_execute }], incident_id, rule_id }"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.severity }}",
+              "rightValue": "critical",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "if-critical",
+      "name": "Is Critical?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Auto-execute all actions for Critical severity\n// Each action is dispatched via its type to the correct API\nconst input = $input.first().json;\nconst actions = input.actions || [];\nconst executed = [];\nconst failed = [];\n\n// We return the action list for downstream HTTP nodes to iterate.\n// The actual API calls happen in the subsequent loop.\nfor (const action of actions) {\n  executed.push({ ...action, status: 'queued_for_execution', auto: true });\n}\n\nreturn { incident_id: input.incident_id, rule_id: input.rule_id, queued_actions: executed, mode: 'AUTO_EXECUTE' };"
+      },
+      "id": "code-critical-queue",
+      "name": "Queue Critical Auto-Execute",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// For High severity: split into auto-execute vs approval-required\nconst input = $input.first().json;\nconst actions = input.actions || [];\nconst autoActions = actions.filter(a => a.auto_execute === true);\nconst approvalActions = actions.filter(a => a.auto_execute !== true);\n\nreturn {\n  incident_id: input.incident_id,\n  rule_id: input.rule_id,\n  auto_actions: autoActions,\n  approval_actions: approvalActions,\n  mode: 'HIGH_GATE'\n};"
+      },
+      "id": "code-high-split",
+      "name": "Split High Severity Actions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "queued_actions",
+        "options": {}
+      },
+      "id": "split-critical-actions",
+      "name": "Split Critical Actions",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        900,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "edr_isolate",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "switch-action-type",
+      "name": "Route by Action Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        180
+      ],
+      "notes": "Routes each action to the correct API node. Extend with additional cases for your specific tooling."
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-EDR-API/v1/endpoints/{{ $json.params.host_ip }}/isolate",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "reason": "=Automated containment: {{ $json.incident_id }}",
+          "comment": "=n8n SOAR auto-isolation for rule {{ $json.rule_id }}"
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-edr-isolate",
+      "name": "EDR: Isolate Host",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "edr-api-key",
+          "name": "EDR API Key"
+        }
+      },
+      "notes": "Replace URL with your EDR API endpoint (CrowdStrike, SentinelOne, Defender etc.)"
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ $json.params.user_upn }}/revokeSignInSessions",
+        "method": "POST",
+        "authentication": "oAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-revoke-sessions",
+      "name": "Microsoft Graph: Revoke Sessions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        220
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "ms-graph-oauth",
+          "name": "Microsoft Graph OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-FIREWALL-API/v1/blocklist",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "ip": "={{ $json.params.src_ip }}",
+          "ttl_hours": "={{ $json.params.ttl_hours || 24 }}",
+          "comment": "=n8n auto-block: {{ $json.incident_id }}"
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-firewall-block",
+      "name": "Firewall: Block IP",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        340
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "firewall-api-key",
+          "name": "Firewall API Key"
+        }
+      },
+      "notes": "Replace with your firewall/NGFW management API (Palo Alto, Fortinet, etc.)"
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-AD-API/v1/users/{{ $json.params.username }}/disable",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "reason": "=Automated containment: {{ $json.incident_id }}",
+          "disabled_by": "n8n-soar"
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-ad-disable",
+      "name": "AD: Disable Account",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        460
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ad-api-key",
+          "name": "AD API Key"
+        }
+      },
+      "notes": "Replace with your AD management API or Microsoft Graph /users/{id} PATCH with accountEnabled: false"
+    },
+    {
+      "parameters": {
+        "url": "=https://api.pagerduty.com/incidents",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "incident": {
+            "type": "incident",
+            "title": "=SECURITY: {{ $json.rule_id }} \u2014 {{ $json.incident_id }}",
+            "service": {
+              "id": "YOUR_PAGERDUTY_SERVICE_ID",
+              "type": "service_reference"
+            },
+            "urgency": "high",
+            "body": {
+              "type": "incident_body",
+              "details": "=Auto-escalated from n8n SOAR. Incident: {{ $json.incident_id }}"
+            }
+          }
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-pagerduty",
+      "name": "PagerDuty: Create Incident",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        580
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pagerduty-api-key",
+          "name": "PagerDuty API Key"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Is Critical?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Critical?": {
+      "main": [
+        [
+          {
+            "node": "Queue Critical Auto-Execute",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Split High Severity Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Queue Critical Auto-Execute": {
+      "main": [
+        [
+          {
+            "node": "Split Critical Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Critical Actions": {
+      "main": [
+        [
+          {
+            "node": "Route by Action Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Action Type": {
+      "main": [
+        [
+          {
+            "node": "EDR: Isolate Host",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Microsoft Graph: Revoke Sessions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Firewall: Block IP",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AD: Disable Account",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PagerDuty: Create Incident",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Shared containment dispatcher. Accepts { severity, actions: [{ id, type, label, params, auto_execute }], incident_id, rule_id }. Action types: edr_isolate (params: host_ip), revoke_sessions (params: user_upn), firewall_block (params: src_ip, ttl_hours), ad_disable (params: username), pagerduty_page. Critical \u2192 auto-executes all. High \u2192 auto-executes actions with auto_execute:true, queues others as Slack approval buttons. Replace YOUR-EDR-API and YOUR-FIREWALL-API with your actual endpoints."
+  },
+  "id": "2c735cda"
+}

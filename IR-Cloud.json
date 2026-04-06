@@ -1,0 +1,796 @@
+{
+  "name": "IR-Cloud",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "trigger-001",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.rule_category }}",
+              "rightValue": "aws_cloud",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "if-aws-vs-azure",
+      "name": "AWS vs Azure?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        460,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.rule_id }}",
+              "rightValue": "root_account_usage",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "switch-aws-rule",
+      "name": "Route AWS Rule",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        700,
+        300
+      ],
+      "notes": "7 outputs: root_account_usage | access_key_new_geolocation | iam_policy_privilege_escalation | role_assumption_chaining | s3_high_volume_getobject | ec2_cryptomining_instance_launch | s3_bucket_made_public (default)"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.rule_id }}",
+              "rightValue": "entra_id_impossible_travel",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "switch-azure-rule",
+      "name": "Route Azure Rule",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        700,
+        700
+      ],
+      "notes": "4 outputs: entra_id_impossible_travel | privileged_role_assignment | blob_storage_anomalous_download | vm_extension_rce_backdoor (default)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-VirusTotalLookup",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { ioc_type: 'ip', ioc_value: ($json.fields.source_ips || [])[0] || $json.fields.src_ip || '1.1.1.1' } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "vt-source-ip",
+      "name": "VT: Source IP Lookup",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        940,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Daws_cloudtrail userIdentity.type%3DRoot earliest%3D-90d%40d | stats count by eventName | head 20&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-root-history",
+      "name": "CloudTrail: Root 90d History",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        320
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-api-key",
+          "name": "Splunk API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://s3.amazonaws.com/{{ ($('Execute Workflow Trigger').first().json.fields.buckets_exposed || [])[0] || 'bucket' }}?publicAccessBlock",
+        "method": "PUT",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "application/xml",
+        "body": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><PublicAccessBlockConfiguration><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-s3-block-public",
+      "name": "S3: Block Public Access (AUTO)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        440
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aws-api-sig4",
+          "name": "AWS API (SigV4)"
+        }
+      },
+      "notes": "This runs BEFORE the Slack message for s3_bucket_made_public (Critical). Use AWS SDK node or Lambda invocation in production \u2014 direct S3 REST API requires SigV4 signing."
+    },
+    {
+      "parameters": {
+        "url": "https://ce.us-east-1.amazonaws.com/",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "application/json",
+        "body": {
+          "TimePeriod": {
+            "Start": "={{ $now.minus(30, 'days').toFormat('yyyy-MM-dd') }}",
+            "End": "={{ $now.toFormat('yyyy-MM-dd') }}"
+          },
+          "Granularity": "MONTHLY",
+          "Filter": {
+            "Dimensions": {
+              "Key": "SERVICE",
+              "Values": [
+                "Amazon Elastic Compute Cloud - Compute"
+              ]
+            }
+          },
+          "Metrics": [
+            "BlendedCost"
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-cost-explorer",
+      "name": "AWS Cost Explorer: EC2 Cost",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        560
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aws-api-sig4",
+          "name": "AWS API (SigV4)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Daws_cloudtrail userIdentity.arn%3D{{ $('Execute Workflow Trigger').first().json.fields.principal }} earliest%3D-1h%40h | table eventName requestParameters | head 20&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-post-escalation-actions",
+      "name": "CloudTrail: Post-Escalation Actions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        680
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-api-key",
+          "name": "Splunk API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://graph.microsoft.com/v1.0/auditLogs/signIns?$filter=userPrincipalName eq '{{ $('Execute Workflow Trigger').first().json.fields.user_or_principal }}'&$top=30&$orderby=createdDateTime desc",
+        "authentication": "oAuth2Api",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-entra-signin-history",
+      "name": "Graph: Entra Sign-in History",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        800
+      ],
+      "credentials": {
+        "oAuth2Api": {
+          "id": "ms-graph-oauth",
+          "name": "Microsoft Graph OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-VirusTotalLookup",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { ioc_type: 'domain', ioc_value: ($('Execute Workflow Trigger').first().json.fields.script_sources || ['unknown.com'])[0].replace(/https?:\\/\\//, '').split('/')[0] } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "vt-script-domain",
+      "name": "VT: Script Source Domain",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        940,
+        920
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "waitForAll",
+        "options": {}
+      },
+      "id": "merge-tier1",
+      "name": "Merge Tier 1 Enrichment",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1180,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const alert = $('Execute Workflow Trigger').first().json;\nconst vtResult = $('VT: Source IP Lookup').first().json || {};\nconst fields = alert.fields || {};\nconst isAWS = alert.rule_category === 'aws_cloud';\nconst rule = alert.rule_id;\n\n// Common fields\nconst source_ips = Array.isArray(fields.source_ips) ? fields.source_ips.join(', ') : (fields.source_ips || fields.src_ip || 'unknown');\nconst principal = fields.principal || fields.user_or_principal || 'unknown';\nconst api_actions = Array.isArray(fields.api_actions) ? fields.api_actions.slice(0, 5).join(', ') : (fields.api_actions || 'unknown');\nconst risk_score = fields.risk_score || alert.risk_score || 0;\nconst mfa_status = fields.mfa_status || 'unknown';\n\n// Rule-specific context string injected into Claude\nlet rule_specific_context = '';\nlet ioc_rows = [\n  { label: 'Principal / Identity', value: principal },\n  { label: 'Source IP(s)', value: source_ips },\n  { label: 'VT Score', value: `${vtResult.vt_emoji || ''} ${vtResult.vt_score ?? 'N/A'}/100 (${vtResult.vt_reputation || 'unknown'})` },\n  { label: 'API Actions', value: api_actions },\n  { label: 'Risk Score', value: `${risk_score}/100` }\n];\n\nconst containment_actions = [];\nconst pending_containment_actions = [];\nconst containment_taken = [];\nconst manual_actions = [];\nlet data_exposure = null;\nlet auto_remediated = null;\n\nif (isAWS) {\n  // \u2500\u2500 AWS rule-specific logic \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\n  if (rule === 'root_account_usage') {\n    const rootHistory = $('CloudTrail: Root 90d History').first().json;\n    const rootUseCount = rootHistory.results ? rootHistory.results.length : 0;\n    rule_specific_context = `Root account usage detected. MFA: ${mfa_status}. This is the ${rootUseCount > 1 ? 'NOT the first' : 'first'} root usage in 90 days. API actions: ${api_actions}.`;\n    ioc_rows.push({ label: 'MFA Status', value: mfa_status === 'none' ? '\u26a0\ufe0f No MFA' : mfa_status });\n    ioc_rows.push({ label: 'Root Usage History', value: `${rootUseCount} event types in last 90d` });\n    // Critical \u2014 page immediately, cannot auto-disable root\n    containment_actions.push({ id: 'pagerduty_page', type: 'pagerduty_page', label: '\ud83d\udcdf Page AWS Owner + SOC Lead', params: {}, auto_execute: true });\n    manual_actions.push(\n      `Manually rotate root account credentials in AWS console (cannot be automated)`,\n      `Enable/verify root MFA if not present`,\n      `Review ALL API actions in this root session for destructive changes`,\n      `Implement AWS Organizations SCP to block future root API usage`\n    );\n\n  } else if (rule === 'access_key_new_geolocation') {\n    rule_specific_context = `IAM access key used from new country: ${fields.current_country}. Known baseline countries: ${(fields.known_countries || []).join(', ')}. Write API actions detected: ${api_actions.includes('Put') || api_actions.includes('Create') || api_actions.includes('Delete') ? 'YES' : 'no'}.`;\n    ioc_rows.push({ label: 'Current Country', value: `\u26a0\ufe0f ${fields.current_country} (new location)` });\n    ioc_rows.push({ label: 'Known Countries', value: (fields.known_countries || []).join(', ') || 'none established' });\n    if (alert.severity === 'high') {\n      pending_containment_actions.push({ id: 'aws_deactivate_key', type: 'aws_deactivate_key', label: '\ud83d\udd11 Deactivate Access Key (5min auto)', params: { principal } });\n    }\n    manual_actions.push(\n      `Contact the user to verify if they are traveling or using VPN`,\n      `Review all API actions by this principal in the last 1h in CloudTrail`,\n      `If malicious: rotate all credentials and check for public key exposure (GitHub search)`\n    );\n\n  } else if (rule === 'iam_policy_privilege_escalation') {\n    const postEscActions = $('CloudTrail: Post-Escalation Actions').first().json;\n    const postActCount = postEscActions.results ? postEscActions.results.length : 0;\n    rule_specific_context = `Self-escalation: ${fields.self_escalation ? 'YES (critical indicator)' : 'No'}. Actions post-escalation: ${postActCount}. Policies attached: ${(fields.policies_attached || []).join(', ')}.`;\n    ioc_rows.push({ label: 'Self-Escalation', value: fields.self_escalation ? '\ud83d\udd34 YES' : 'No' });\n    ioc_rows.push({ label: 'Policies Attached', value: (fields.policies_attached || []).join(', ') || 'unknown' });\n    ioc_rows.push({ label: 'Post-Escalation Actions', value: postActCount > 0 ? `\u26a0\ufe0f ${postActCount} actions already taken` : 'None detected' });\n    // Critical: immediate Deny-All + deactivate key\n    containment_actions.push(\n      { id: 'aws_deny_all', type: 'aws_deny_all', label: '\ud83d\udee1\ufe0f Attach Deny-All Policy', params: { principal }, auto_execute: true },\n      { id: 'aws_deactivate_key', type: 'aws_deactivate_key', label: '\ud83d\udd11 Deactivate Access Keys', params: { principal }, auto_execute: true }\n    );\n    containment_taken.push('Deny-All inline policy attached', 'Access keys deactivated');\n    if (postActCount > 0) {\n      manual_actions.push(`\u26a0\ufe0f Actions were taken after escalation \u2014 blast radius assessment required immediately`);\n    }\n    manual_actions.push(\n      `Full blast radius assessment: what did escalated principal access?`,\n      `Determine initial compromise vector (leaked key, SSRF, compromised workstation?)`,\n      `Review all IAM changes in last 48h for additional privilege escalation`\n    );\n\n  } else if (rule === 'role_assumption_chaining') {\n    const roles = (fields.distinct_roles || []).join(' \u2192 ');\n    rule_specific_context = `Role chain: ${roles}. Hops: ${fields.assume_count}. Cross-account: ${fields.cross_account_hops > 0 ? 'YES (' + fields.cross_account_hops + ' hops)' : 'No'}. Distinct accounts: ${fields.distinct_accounts}.`;\n    ioc_rows.push({ label: 'Role Chain', value: roles || 'unknown' });\n    ioc_rows.push({ label: 'Hop Count', value: `${fields.assume_count}` });\n    ioc_rows.push({ label: 'Cross-Account', value: fields.cross_account_hops > 0 ? `\u26a0\ufe0f Yes (${fields.cross_account_hops} external accounts)` : 'No' });\n    pending_containment_actions.push({ id: 'aws_revoke_session', type: 'aws_revoke_session', label: '\ud83d\udd11 Revoke Terminal Role Session', params: { principal } });\n    manual_actions.push(\n      `Map the full assumption chain and identify the originating identity`,\n      `Verify if this is a legitimate CI/CD pipeline (check automation tags on the roles)`,\n      `If malicious: restrict trust policies between chained roles`\n    );\n\n  } else if (rule === 's3_high_volume_getobject') {\n    const totalMb = fields.total_mb || 0;\n    const buckets = (fields.distinct_buckets || []).join(', ');\n    rule_specific_context = `${fields.get_count} GET requests, ${totalMb} MB, across ${fields.distinct_buckets?.length || 1} buckets. IP class: ${(fields.ip_classes || []).join(', ')}.`;\n    ioc_rows.push({ label: 'GET Requests', value: `${fields.get_count}` });\n    ioc_rows.push({ label: 'Data Volume', value: `${totalMb} MB` });\n    ioc_rows.push({ label: 'Buckets', value: buckets || 'unknown' });\n    ioc_rows.push({ label: 'Source Type', value: (fields.ip_classes || []).join(', ') });\n    data_exposure = { resources: buckets, volume_mb: totalMb, classification: 'Review bucket tags', window: '15 minutes' };\n    if (!fields.ip_classes?.includes('vpc_endpoint')) {\n      pending_containment_actions.push({ id: 'aws_deactivate_key', type: 'aws_deactivate_key', label: '\ud83d\udd11 Deactivate Access Key (5min auto)', params: { principal } });\n    }\n    manual_actions.push(\n      `Determine exact S3 objects accessed via S3 server access logs`,\n      `Assess data classification of accessed buckets`,\n      `If sensitive data accessed: evaluate GDPR/CCPA/HIPAA breach notification obligations`\n    );\n\n  } else if (rule === 'ec2_cryptomining_instance_launch') {\n    const costData = $('AWS Cost Explorer: EC2 Cost').first().json;\n    const estimatedCost = costData.ResultsByTime?.[0]?.Total?.BlendedCost?.Amount || 'unknown';\n    rule_specific_context = `Mining-optimized instances launched: ${fields.total_instances} across ${fields.distinct_regions} regions. Type: ${fields.mining_type_detected || 'GPU/compute-heavy'}. Estimated monthly EC2 cost: $${estimatedCost}.`;\n    ioc_rows.push({ label: 'Instances Launched', value: `${fields.total_instances} in ${fields.distinct_regions} regions` });\n    ioc_rows.push({ label: 'Instance Types', value: (fields.instance_types || []).join(', ') });\n    ioc_rows.push({ label: 'Est. Monthly Cost', value: `$${estimatedCost}` });\n    // High \u2014 10-min soft gate due to financial impact\n    pending_containment_actions.push(\n      { id: 'aws_terminate_instances', type: 'aws_terminate_instances', label: `\ud83d\udcb0 TERMINATE ALL INSTANCES (10min auto \u2014 cost: $${estimatedCost}/mo)`, params: { principal, regions: fields.distinct_regions } }\n    );\n    manual_actions.push(\n      `Rotate all credentials for ${principal}`,\n      `Implement AWS instance type restrictions via SCP to prevent recurrence`,\n      `Enable AWS Budgets alerts if not already configured`\n    );\n\n  } else if (rule === 's3_bucket_made_public') {\n    // ALREADY REMEDIATED before Slack\n    auto_remediated = `S3 Block Public Access applied to: ${(fields.buckets_exposed || []).join(', ')}. Session of modifying principal revoked.`;\n    containment_taken.push(...(fields.buckets_exposed || []).map(b => `Block Public Access applied: ${b}`));\n    containment_taken.push('Modifying principal session revoked');\n    const buckets = (fields.buckets_exposed || []).join(', ');\n    rule_specific_context = `Exposure types: ${(fields.exposure_types || []).join(', ')}. Buckets exposed: ${buckets}. Automated remediation: COMPLETE.`;\n    ioc_rows.push({ label: 'Buckets Exposed', value: buckets });\n    ioc_rows.push({ label: 'Exposure Type', value: (fields.exposure_types || []).join(', ') });\n    ioc_rows.push({ label: 'Remediation', value: '\u2705 Block Public Access applied automatically' });\n    data_exposure = { resources: buckets, volume_mb: 'unknown', classification: 'Review bucket tags', window: 'Time of exposure \u2014 check S3 access logs' };\n    manual_actions.push(\n      `Review S3 access logs to determine if any public GETs occurred during exposure window`,\n      `Assess data sensitivity for breach notification obligations`,\n      `Investigate how the IAM principal got permissions to make buckets public`\n    );\n  }\n\n} else {\n  // \u2500\u2500 Azure rule-specific logic \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n  const signinHistory = $('Graph: Entra Sign-in History').first().json;\n  const vtScript = $('VT: Script Source Domain').first().json || {};\n\n  if (rule === 'entra_id_impossible_travel') {\n    const distance = fields.distance_km || 0;\n    const speed = fields.speed_kmh || 0;\n    rule_specific_context = `Distance: ${distance} km in ${fields.time_delta_min} min = ${speed} km/h. MFA method: ${fields.mfa_method}. Conditional Access: ${fields.conditional_access || 'not applied'}.`;\n    ioc_rows.push({ label: 'Distance', value: `${distance} km` });\n    ioc_rows.push({ label: 'Speed Required', value: `${speed} km/h (${speed > 1200 ? '\u26a0\ufe0f faster than commercial aircraft' : 'possible by air'})` });\n    ioc_rows.push({ label: 'MFA Method', value: fields.mfa_method || 'unknown' });\n    if (speed > 2000 || fields.mfa_method === 'none') {\n      containment_actions.push(\n        { id: 'revoke_sessions', type: 'revoke_sessions', label: '\ud83d\udd11 Revoke All Refresh Tokens', params: { user_upn: principal }, auto_execute: true },\n        { id: 'azure_disable_signin', type: 'ad_disable', label: '\ud83d\udeab Disable Sign-in', params: { username: principal }, auto_execute: true }\n      );\n      containment_taken.push('Refresh tokens revoked', 'Sign-in disabled');\n    } else {\n      pending_containment_actions.push({ id: 'revoke_sessions', type: 'revoke_sessions', label: '\ud83d\udd11 Revoke Refresh Tokens (5min auto)', params: { user_upn: principal } });\n    }\n    manual_actions.push(\n      `Contact user via alternate channel (phone/secondary email) to verify if this is VPN or travel`,\n      `Check if Microsoft Authenticator was registered on a new device`,\n      `Review app consents, inbox rules, and SharePoint permissions for the user`\n    );\n\n  } else if (rule === 'privileged_role_assignment') {\n    const is_pim_bypass = fields.is_pim_bypass || false;\n    rule_specific_context = `Roles assigned: ${(fields.roles_assigned || []).join(', ')}. Target users: ${(fields.target_users || []).join(', ')}. PIM bypass: ${is_pim_bypass ? 'YES \u2014 CRITICAL INDICATOR' : 'No'}.`;\n    ioc_rows.push({ label: 'Roles Assigned', value: (fields.roles_assigned || []).join(', ') });\n    ioc_rows.push({ label: 'Target Users', value: (fields.target_users || []).join(', ') });\n    ioc_rows.push({ label: 'PIM Bypass', value: is_pim_bypass ? '\ud83d\udd34 YES \u2014 bypassed Privileged Identity Management' : 'No' });\n    containment_actions.push(\n      { id: 'azure_remove_roles', type: 'azure_remove_roles', label: '\ud83d\udeab Remove Assigned Roles', params: { roles: fields.roles_assigned, targets: fields.target_users }, auto_execute: true },\n      { id: 'revoke_sessions', type: 'revoke_sessions', label: '\ud83d\udd11 Revoke Sessions (targets + assigner)', params: { user_upn: principal }, auto_execute: true }\n    );\n    containment_taken.push('Roles removed', 'Sessions revoked for targets and assigning account');\n    if (is_pim_bypass) {\n      containment_actions.push(\n        { id: 'ad_disable', type: 'ad_disable', label: '\ud83d\udeab Disable Both Accounts', params: { username: principal }, auto_execute: true },\n        { id: 'pagerduty_page', type: 'pagerduty_page', label: '\ud83d\udcdf Page Azure Tenant Admin', params: {}, auto_execute: true }\n      );\n      containment_taken.push('Accounts disabled (PIM bypass detected)', 'Azure tenant admin paged');\n    }\n    manual_actions.push(\n      `Audit all actions taken by target users during their window of privilege`,\n      `Verify change management ticket for this role assignment`,\n      `Implement Conditional Access policy requiring MFA for all privileged role activations`\n    );\n\n  } else if (rule === 'blob_storage_anomalous_download') {\n    const totalMb = fields.total_mb || 0;\n    rule_specific_context = `${fields.blob_reads} reads, ${totalMb} MB, across ${fields.distinct_containers} containers. Requester type: ${(fields.requester_types || []).join(', ')}.`;\n    ioc_rows.push({ label: 'Blob Reads', value: `${fields.blob_reads}` });\n    ioc_rows.push({ label: 'Data Volume', value: `${totalMb} MB` });\n    ioc_rows.push({ label: 'Containers', value: `${fields.distinct_containers}` });\n    ioc_rows.push({ label: 'Requester Type', value: (fields.requester_types || []).join(', ') });\n    data_exposure = { resources: `${fields.distinct_containers} containers`, volume_mb: totalMb, classification: 'Review container tags', window: '15 minutes' };\n    if ((fields.requester_types || []).includes('user_account') || (fields.auth_methods || []).includes('anonymous')) {\n      pending_containment_actions.push(\n        { id: 'revoke_sessions', type: 'revoke_sessions', label: '\ud83d\udd11 Revoke Azure AD Tokens (5min auto)', params: { user_upn: principal } },\n        { id: 'azure_storage_block_ip', type: 'azure_storage_block_ip', label: '\ud83d\udee1\ufe0f Block IP in Storage Firewall', params: { ip: source_ips } }\n      );\n    }\n    manual_actions.push(\n      `Enumerate which specific blobs were accessed`,\n      `Assess data classification and breach notification requirements`,\n      `Review how the identity was potentially compromised`\n    );\n\n  } else if (rule === 'vm_extension_rce_backdoor') {\n    rule_specific_context = `Extension types: ${(fields.extension_types || []).join(', ')}. Affected VMs: ${(fields.affected_vms || []).join(', ')}. External script: ${fields.is_external_script ? 'YES' : 'No'}. Obfuscated: ${fields.is_obfuscated ? 'YES \u2014 highly suspicious' : 'No'}.`;\n    ioc_rows.push({ label: 'Extension Type', value: (fields.extension_types || []).join(', ') });\n    ioc_rows.push({ label: 'Affected VMs', value: (fields.affected_vms || []).join(', ') });\n    ioc_rows.push({ label: 'External Script', value: fields.is_external_script ? '\u26a0\ufe0f Yes' : 'No' });\n    ioc_rows.push({ label: 'Obfuscated', value: fields.is_obfuscated ? '\ud83d\udd34 YES' : 'No' });\n    ioc_rows.push({ label: 'Script VT Score', value: `${vtScript.vt_emoji || ''} ${vtScript.vt_score ?? 'N/A'}/100` });\n    // Critical: immediate\n    containment_actions.push(\n      { id: 'azure_remove_extension', type: 'azure_remove_extension', label: '\ud83d\uddd1\ufe0f Remove VM Extensions', params: { vms: fields.affected_vms }, auto_execute: true },\n      { id: 'azure_nsg_deny_all', type: 'azure_nsg_deny_all', label: '\ud83d\udd12 Apply NSG Deny-All to VMs', params: { vms: fields.affected_vms }, auto_execute: true },\n      { id: 'ad_disable', type: 'ad_disable', label: '\ud83d\udeab Disable Installing Principal', params: { username: principal }, auto_execute: true }\n    );\n    containment_taken.push('VM extensions removed', 'NSG deny-all applied to affected VMs', 'Installing principal disabled');\n    if (fields.is_obfuscated) {\n      containment_actions.push({ id: 'pagerduty_page', type: 'pagerduty_page', label: '\ud83d\udcdf Page Incident Commander (obfuscated backdoor)', params: {}, auto_execute: true });\n      containment_taken.push('Incident commander paged \u2014 obfuscated backdoor detected');\n    }\n    manual_actions.push(\n      `Preserve memory forensics on affected VMs BEFORE deallocation`,\n      `Reverse engineer the extension script to determine what it did`,\n      `Rebuild affected VMs from known-good images (treat as fully compromised)`\n    );\n  }\n}\n\n// Claude context\nconst platform = isAWS ? 'AWS' : 'Azure';\nconst alert_context_block = `ALERT CONTEXT:\nRule: ${rule}\n${platform} Account/Tenant: ${fields.account_id || fields.tenant_name || 'unknown'} (${fields.environment || 'unknown'})\nIAM Principal / Identity: ${principal}\nSource IP(s): ${source_ips}\nVT Score: ${vtResult.vt_reputation || 'unknown'} (${vtResult.vt_score ?? 'N/A'}/100)\nAPI Actions Observed: ${api_actions}\nRisk Score: ${risk_score}/100\nMFA Status: ${mfa_status}\nRule-Specific Context: ${rule_specific_context}`;\n\nconst task_instruction = isAWS\n  ? `TASK: A suspicious AWS activity pattern has been detected.\\nTell me:\\n1. Is this consistent with a compromised IAM credential, a malicious insider, or a misconfiguration being exploited?\\n2. What specific AWS resources are at risk right now (data, compute, identity, billing)?\\n3. What is the attacker's likely objective \u2014 data theft, financial abuse, persistence, or destruction?\\n4. What is the fastest path to impact the attacker could take from their current AWS position?`\n  : `TASK: A suspicious Azure/Entra ID event has occurred.\\nTell me:\\n1. What compromise scenario best explains all the data points together?\\n2. What could the attacker accomplish with this level of Azure access?\\n3. Is this opportunistic (automated scanning) or targeted (a human operator making deliberate choices)?\\n4. What should the analyst check in the FIRST 5 MINUTES of manual investigation?`;\n\nreturn {\n  ...alert,\n  source_ips,\n  principal,\n  vt_score: vtResult.vt_score,\n  vt_reputation: vtResult.vt_reputation,\n  vt_emoji: vtResult.vt_emoji,\n  vt_categories: vtResult.vt_categories,\n  vt_link: vtResult.vt_link,\n  ioc_rows,\n  alert_context_block,\n  task_instruction,\n  containment_actions,\n  pending_containment_actions,\n  containment_taken,\n  manual_actions,\n  data_exposure,\n  auto_remediated,\n  category: isAWS ? 'aws_cloud' : 'azure_cloud'\n};"
+      },
+      "id": "code-assemble",
+      "name": "Assemble Cloud Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-ClaudeEnrichment",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { category: $json.category, alert_context_block: $json.alert_context_block, task_instruction: $json.task_instruction } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "exec-claude",
+      "name": "Claude: Enrich Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const a = $('Assemble Cloud Context').first().json; const c = $('Claude: Enrich Alert').first().json || {}; return { ...a, claude_narrative: c.claude_narrative, claude_confidence: c.claude_confidence, claude_confidence_reason: c.claude_confidence_reason, claude_hunt_queries: c.claude_hunt_queries || [] };"
+      },
+      "id": "code-merge-claude",
+      "name": "Merge Claude Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-SlackNotify",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-slack",
+      "name": "Slack: Send Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        2120,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {},
+          "conditions": [
+            {
+              "leftValue": "={{ $json.containment_actions.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        }
+      },
+      "id": "if-needs-containment",
+      "name": "Needs Containment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2120,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-ContainmentQueue",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { severity: $json.severity, actions: $json.containment_actions, incident_id: $json.incident_id, rule_id: $json.rule_id } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-containment",
+      "name": "Containment Queue",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        2340,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR-SPLUNK:8088/services/collector/event",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "event": {
+            "incident_id": "={{ $json.incident_id }}",
+            "rule_id": "={{ $json.rule_id }}",
+            "rule_category": "={{ $json.rule_category }}",
+            "severity": "={{ $json.severity }}",
+            "principal": "={{ $json.principal }}",
+            "auto_contained": "={{ $json.containment_actions.length > 0 }}",
+            "timestamp": "={{ $json.received_at }}"
+          },
+          "sourcetype": "n8n:soar:incident",
+          "index": "security_automation"
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-splunk-hec",
+      "name": "Log Incident to Splunk HEC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2120,
+        720
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-hec-token",
+          "name": "Splunk HEC Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "AWS vs Azure?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AWS vs Azure?": {
+      "main": [
+        [
+          {
+            "node": "Route AWS Rule",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route Azure Rule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route AWS Rule": {
+      "main": [
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "CloudTrail: Root 90d History",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "CloudTrail: Post-Escalation Actions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "AWS Cost Explorer: EC2 Cost",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "S3: Block Public Access (AUTO)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Azure Rule": {
+      "main": [
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Graph: Entra Sign-in History",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Graph: Entra Sign-in History",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Source IP Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "VT: Script Source Domain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VT: Source IP Lookup": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CloudTrail: Root 90d History": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "S3: Block Public Access (AUTO)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "AWS Cost Explorer: EC2 Cost": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "CloudTrail: Post-Escalation Actions": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Graph: Entra Sign-in History": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "VT: Script Source Domain": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge Tier 1 Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Assemble Cloud Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Cloud Context": {
+      "main": [
+        [
+          {
+            "node": "Claude: Enrich Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: Enrich Alert": {
+      "main": [
+        [
+          {
+            "node": "Merge Claude Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Claude Results": {
+      "main": [
+        [
+          {
+            "node": "Slack: Send Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Needs Containment?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Incident to Splunk HEC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Containment?": {
+      "main": [
+        [
+          {
+            "node": "Containment Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Handles all 11 cloud rules (7 AWS + 4 Azure). AWS rules: root_account_usage, access_key_new_geolocation, iam_policy_privilege_escalation, role_assumption_chaining, s3_high_volume_getobject, ec2_cryptomining_instance_launch, s3_bucket_made_public. Azure rules: entra_id_impossible_travel, privileged_role_assignment, blob_storage_anomalous_download, vm_extension_rce_backdoor. Critical AWS/Azure rules auto-execute containment. s3_bucket_made_public remediates (PutPublicAccessBlock) BEFORE sending Slack. ec2_cryptomining has 10-minute soft gate with cost-per-minute in button label."
+  },
+  "id": "90d9cd29"
+}

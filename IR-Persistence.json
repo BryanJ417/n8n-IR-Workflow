@@ -1,0 +1,460 @@
+{
+  "name": "IR-Persistence",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "id": "trigger-001",
+      "name": "Execute Workflow Trigger",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.rule_id }}",
+              "rightValue": "registry_run_key",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "switch-rule",
+      "name": "Route by Rule ID",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        460,
+        300
+      ],
+      "notes": "2 outputs: registry_run_key | scheduled_task_creation (default)"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-VirusTotalLookup",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { ioc_type: 'hash', ioc_value: ($json.fields.payload_hash || ($json.fields.commands || '').match(/[0-9a-fA-F]{64}|[0-9a-fA-F]{40}|[0-9a-fA-F]{32}/)?.[0] || 'unknown') } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "vt-hash",
+      "name": "VT: Payload Hash",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        700,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dwineventlog src_ip%3D{{ $('Execute Workflow Trigger').first().json.fields.src_ip }} earliest%3D-4h%40h | stats count by rule_name | head 10&output_mode=json",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-correlated-alerts",
+      "name": "Splunk: Correlated Alerts (4h)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-api-key",
+          "name": "Splunk API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://YOUR-ITSM/api/v1/changes?host={{ $('Execute Workflow Trigger').first().json.fields.src_ip }}&status=open&from=-4h",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-change-mgmt",
+      "name": "ITSM: Change Ticket Check",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        440
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "itsm-api-key",
+          "name": "ITSM API Key"
+        }
+      },
+      "notes": "Replace with your ITSM API (ServiceNow, Jira, etc.). Returns open change tickets for this host."
+    },
+    {
+      "parameters": {
+        "mode": "waitForAll",
+        "options": {}
+      },
+      "id": "merge-tier1",
+      "name": "Merge Tier 1 Enrichment",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        940,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const alert = $('Execute Workflow Trigger').first().json;\nconst vtResult = $('VT: Payload Hash').first().json || {};\nconst correlatedAlerts = $('Splunk: Correlated Alerts (4h)').first().json || {};\nconst changeTickets = $('ITSM: Change Ticket Check').first().json || {};\n\nconst fields = alert.fields || {};\nconst src_ip = fields.src_ip || 'unknown';\nconst commands = Array.isArray(fields.commands) ? fields.commands.slice(0, 3).join(' | ') : (fields.commands || 'none');\nconst processes = Array.isArray(fields.processes) ? fields.processes.join(', ') : (fields.processes || 'unknown');\nconst suspicious_score = fields.suspicious_score || fields.suspicious_indicators || 0;\nconst user_or_creator = fields.creator || fields.users || 'unknown';\n\n// Registry-specific\nconst registry_key_name = fields.registry_key_name || 'unknown';\n\n// Scheduled task-specific\nconst task_names = Array.isArray(fields.task_names) ? fields.task_names.join(', ') : (fields.task_names || 'unknown');\n\n// Correlated alerts\nconst correlatedCount = correlatedAlerts.results ? correlatedAlerts.results.length : 0;\nconst correlated_summary = correlatedCount > 0 ? `${correlatedCount} other alert types in last 4h` : 'No correlated alerts';\nconst has_attack_chain = correlatedCount > 0;\n\n// Change ticket check\nconst changeTicketFound = changeTickets.result && changeTickets.result.length > 0;\nconst changeTicketId = changeTicketFound ? (changeTickets.result[0].number || 'unknown') : null;\n\nconst ioc_rows = [\n  { label: 'Source Host', value: src_ip },\n  { label: alert.rule_id === 'registry_run_key' ? 'Registry Key' : 'Task Name', value: alert.rule_id === 'registry_run_key' ? registry_key_name : task_names },\n  { label: 'Payload / Command', value: commands },\n  { label: 'Creating Process', value: processes },\n  { label: 'VT Hash Score', value: `${vtResult.vt_emoji || ''} ${vtResult.vt_score ?? 'N/A'}/100 (${vtResult.vt_reputation || 'unknown'})` },\n  { label: 'Suspicious Score', value: `${suspicious_score}/10` },\n  { label: 'Created By', value: user_or_creator },\n  { label: 'Change Ticket', value: changeTicketFound ? `\u2705 ${changeTicketId} \u2014 may be authorized` : '\u274c None found \u2014 suspicious' },\n  { label: 'Correlated Alerts', value: correlated_summary }\n];\n\nconst alert_context_block = `ALERT CONTEXT:\nRule: ${alert.rule_id}\nHost: ${src_ip}\nPersistence Mechanism: ${alert.rule_id === 'registry_run_key' ? registry_key_name : task_names}\nPayload: ${commands}\nVT Hash Result: ${vtResult.vt_reputation || 'unknown'} (${vtResult.vt_score ?? 'N/A'}/100)\nCreating Process: ${processes}\nSuspicious Score: ${suspicious_score}/10\nUser Context: ${user_or_creator}\nChange Ticket Found: ${changeTicketFound ? changeTicketId : 'None'}\nOther alerts on this host (last 4h): ${correlated_summary}`;\n\nconst task_instruction = `TASK: An attacker has likely established persistence on this host.\nTell me:\n1. What malware family or attacker technique does this persistence mechanism most resemble?\n2. How stealthy is this approach \u2014 would a user or standard AV notice it?\n3. What is the persistence mechanism designed to do when triggered?\n4. ${has_attack_chain ? 'Other alerts are present on this host \u2014 connect them into a coherent attack narrative including this persistence step.' : 'Assess if this is an isolated persistence attempt or part of a broader campaign.'}`;\n\n// Containment logic\nconst containment_actions = [];\nconst pending_containment_actions = [];\nconst manual_actions = [];\n\nconst vtScore = vtResult.vt_score || 0;\nconst suspScore = parseInt(suspicious_score) || 0;\n\nif (!changeTicketFound && (vtScore > 30 || suspScore >= 5)) {\n  if (alert.severity === 'high' || vtScore > 50) {\n    containment_actions.push(\n      { id: 'edr_isolate', type: 'edr_isolate', label: '\ud83d\udd12 Quarantine Host + Delete Persistence', params: { host_ip: src_ip }, auto_execute: alert.severity === 'critical' }\n    );\n    if (alert.severity !== 'critical') {\n      pending_containment_actions.push({ id: 'edr_quarantine', type: 'edr_isolate', label: '\ud83d\udd12 Quarantine + Remove Persistence (5min auto)', params: { host_ip: src_ip } });\n    }\n  }\n}\n\nif (changeTicketFound) {\n  manual_actions.push(`\u26a0\ufe0f Change ticket ${changeTicketId} exists \u2014 verify this persistence matches the approved change before taking containment action`);\n}\n\nmanual_actions.push(\n  `Verify if persistence mechanism is associated with a legitimate software install`,\n  `Full malware analysis of the persisted binary/script if VT is inconclusive`,\n  `Hunt for the same persistence key/task on other hosts: index=sysmon ${alert.rule_id === 'registry_run_key' ? `RegistryKey=\"${registry_key_name}\"` : `TaskName=\"${task_names}\"` }`,\n  has_attack_chain ? `Connect this persistence to the other ${correlatedCount} alert types on this host \u2014 this is likely post-exploitation` : 'Assess if this is an isolated persistence or part of a campaign'\n);\n\nreturn {\n  ...alert,\n  src_ip,\n  vt_score: vtResult.vt_score,\n  vt_reputation: vtResult.vt_reputation,\n  vt_emoji: vtResult.vt_emoji,\n  vt_categories: vtResult.vt_categories,\n  vt_link: vtResult.vt_link,\n  change_ticket_found: changeTicketFound,\n  change_ticket_id: changeTicketId,\n  ioc_rows,\n  alert_context_block,\n  task_instruction,\n  containment_actions,\n  pending_containment_actions,\n  containment_taken: [],\n  manual_actions,\n  category: 'persistence'\n};"
+      },
+      "id": "code-assemble",
+      "name": "Assemble Persistence Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-ClaudeEnrichment",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { category: $json.category, alert_context_block: $json.alert_context_block, task_instruction: $json.task_instruction } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "exec-claude",
+      "name": "Claude: Enrich Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        1380,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const a = $('Assemble Persistence Context').first().json; const c = $('Claude: Enrich Alert').first().json || {}; return { ...a, claude_narrative: c.claude_narrative, claude_confidence: c.claude_confidence, claude_confidence_reason: c.claude_confidence_reason, claude_hunt_queries: c.claude_hunt_queries || [] };"
+      },
+      "id": "code-merge-claude",
+      "name": "Merge Claude Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-SlackNotify",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ $json }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-slack",
+      "name": "Slack: Send Alert",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {},
+          "conditions": [
+            {
+              "leftValue": "={{ $json.containment_actions.length > 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        }
+      },
+      "id": "if-needs-containment",
+      "name": "Needs Containment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "SVC-ContainmentQueue",
+          "mode": "name"
+        },
+        "workflowInputs": {
+          "value": "={{ { severity: $json.severity, actions: $json.containment_actions, incident_id: $json.incident_id, rule_id: $json.rule_id } }}",
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "id": "exec-containment",
+      "name": "Containment Queue",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 2,
+      "position": [
+        2040,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://YOUR-SPLUNK:8088/services/collector/event",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "event": {
+            "incident_id": "={{ $json.incident_id }}",
+            "rule_id": "={{ $json.rule_id }}",
+            "severity": "={{ $json.severity }}",
+            "src_ip": "={{ $json.src_ip }}",
+            "auto_contained": "={{ $json.containment_actions.length > 0 }}",
+            "change_ticket_found": "={{ $json.change_ticket_found }}",
+            "timestamp": "={{ $json.received_at }}"
+          },
+          "sourcetype": "n8n:soar:incident",
+          "index": "security_automation"
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "http-splunk-hec",
+      "name": "Log Incident to Splunk HEC",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1820,
+        460
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "splunk-hec-token",
+          "name": "Splunk HEC Token"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Execute Workflow Trigger": {
+      "main": [
+        [
+          {
+            "node": "Route by Rule ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Rule ID": {
+      "main": [
+        [
+          {
+            "node": "VT: Payload Hash",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Correlated Alerts (4h)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "VT: Payload Hash",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Splunk: Correlated Alerts (4h)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "ITSM: Change Ticket Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "VT: Payload Hash": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Splunk: Correlated Alerts (4h)": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "ITSM: Change Ticket Check": {
+      "main": [
+        [
+          {
+            "node": "Merge Tier 1 Enrichment",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge Tier 1 Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Assemble Persistence Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Persistence Context": {
+      "main": [
+        [
+          {
+            "node": "Claude: Enrich Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude: Enrich Alert": {
+      "main": [
+        [
+          {
+            "node": "Merge Claude Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Claude Results": {
+      "main": [
+        [
+          {
+            "node": "Slack: Send Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Needs Containment?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Incident to Splunk HEC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Containment?": {
+      "main": [
+        [
+          {
+            "node": "Containment Queue",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "description": "Handles: registry_run_key (Medium/High), scheduled_task_creation (Medium/High). Checks change management tickets before containment \u2014 annotates Slack if ticket found. Quarantine triggered only if no change ticket AND VT score > 30 OR suspicious score >= 5. Connects to prior attack chain in Slack if correlated alerts exist on the host."
+  },
+  "id": "9869fafa"
+}
