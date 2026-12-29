@@ -8,7 +8,7 @@
       "id": "trigger-001",
       "name": "Execute Workflow Trigger",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
-      "typeVersion": 1,
+      "typeVersion": 1.1,
       "position": [
         240,
         300
@@ -17,7 +17,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const d = $input.first().json;\n\n// \u2500\u2500 Severity config \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst severityConfig = {\n  critical: { emoji: '\ud83d\udea8', color: '#FF0000', channel: '#security-critical', ping: '<!subteam^SOC_ONCALL_ID> <!subteam^SOC_LEAD_ID>', sla: '15 minutes' },\n  high:     { emoji: '\ud83d\udd25', color: '#FF6600', channel: '#security-alerts',   ping: '<!subteam^SOC_TEAM_ID>',                          sla: '30 minutes' },\n  medium:   { emoji: '\u26a0\ufe0f',  color: '#FFAA00', channel: '#security-alerts',   ping: '',                                                 sla: '4 hours'   },\n  low:      { emoji: '\u2139\ufe0f',  color: '#0099FF', channel: '#security-alerts',   ping: '',                                                 sla: '24 hours'  }\n};\nconst sev = severityConfig[d.severity] || severityConfig.medium;\n\n// Cloud rules also go to secondary channel\nconst extraChannels = [];\nif (d.rule_category === 'aws_cloud')   extraChannels.push('#aws-security');\nif (d.rule_category === 'azure_cloud') extraChannels.push('#azure-security');\n\n// \u2500\u2500 Score bar (visual) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst score = d.risk_score || 0;\nconst filled = Math.round(score / 10);\nconst scoreBar = '\u2588'.repeat(filled) + '\u2591'.repeat(10 - filled) + ` ${score}/100`;\n\n// \u2500\u2500 IOC table rows \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n// Category workflows inject d.ioc_rows as an array of { label, value } objects\nconst iocRows = (d.ioc_rows || []).map(r => `\u2022 *${r.label}:* ${r.value}`).join('\\n');\n\n// \u2500\u2500 Auto-containment section \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst containmentLines = (d.containment_taken || []).map(a => `\u2705 ${a}`).join('\\n');\nconst containmentBlock = containmentLines\n  ? `*\u26a1 AUTO-CONTAINMENT TAKEN*\\n${containmentLines}`\n  : '';\n\n// \u2500\u2500 Pending containment (High severity buttons) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst pendingActions = d.pending_containment_actions || [];\n\n// \u2500\u2500 Manual next actions \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst manualActions = (d.manual_actions || []).map(a => `\u2022 ${a}`).join('\\n');\n\n// \u2500\u2500 Hunt queries \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst huntQueries = (d.claude_hunt_queries || []).map((q, i) => `${i+1}. \\`${q}\\``).join('\\n');\n\n// \u2500\u2500 Build Slack Block Kit payload \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\nconst blocks = [\n  // Header\n  {\n    type: 'header',\n    text: { type: 'plain_text', text: `${sev.emoji} ${d.severity.toUpperCase()} \u2014 ${d.rule_display_name || d.rule_id}`, emoji: true }\n  },\n  // Incident metadata\n  {\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*Incident:* ${d.incident_id}  \u2502  *Time:* ${d.timestamp}  \u2502  *SLA:* ${sev.sla}\\n${sev.ping ? sev.ping + ' \u2014 Please acknowledge' : ''}` }\n  },\n  { type: 'divider' },\n  // Risk score bar\n  {\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*Risk Score:* \\`${scoreBar}\\`` }\n  },\n  // IOC table\n  {\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*\ud83d\udcca KEY INDICATORS*\\n${iocRows || '_No IOCs extracted_'}` }\n  },\n  { type: 'divider' },\n  // Claude narrative\n  {\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*\ud83e\udd16 CLAUDE AI ANALYSIS*\\n_${d.claude_narrative || 'Enrichment unavailable.'}_\\n\\n*Confidence:* ${d.claude_confidence || 'N/A'}  \u2502  ${d.claude_confidence_reason || ''}` }\n  }\n];\n\n// VT section (only if VT data present)\nif (d.vt_score !== undefined) {\n  blocks.push({\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*\ud83d\udd0d VIRUSTOTAL*  ${d.vt_emoji || ''} Score: ${d.vt_score}/100 (${d.vt_reputation})\\nCategories: ${d.vt_categories}  \u2502  ASN: ${d.vt_asn}  \u2502  <${d.vt_link}|View Full Report \u2192>` }\n  });\n}\n\n// Data exposure block (cloud exfil rules)\nif (d.data_exposure) {\n  blocks.push({ type: 'divider' });\n  blocks.push({\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*\ud83d\udce6 DATA EXPOSURE ESTIMATE*\\n\u2022 Buckets/Containers: ${d.data_exposure.resources}\\n\u2022 Volume: ${d.data_exposure.volume_mb} MB\\n\u2022 Classification: *${d.data_exposure.classification}*\\n\u2022 Time Window: ${d.data_exposure.window}` }\n  });\n}\n\n// Auto-remediation confirmation (s3_bucket_made_public etc.)\nif (d.auto_remediated) {\n  blocks.push({\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*\u2705 AUTO-REMEDIATED*\\n${d.auto_remediated}` }\n  });\n}\n\nblocks.push({ type: 'divider' });\n\n// Containment taken (Critical)\nif (containmentBlock) {\n  blocks.push({\n    type: 'section',\n    text: { type: 'mrkdwn', text: containmentBlock }\n  });\n  blocks.push({ type: 'divider' });\n}\n\n// Manual next actions\nif (manualActions) {\n  blocks.push({\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*\ud83d\udccb REQUIRED NEXT ACTIONS (manual)*\\n${manualActions}` }\n  });\n  blocks.push({ type: 'divider' });\n}\n\n// Hunt queries from Claude\nif (huntQueries) {\n  blocks.push({\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*\ud83d\udd0e SUGGESTED HUNT QUERIES*\\n${huntQueries}` }\n  });\n  blocks.push({ type: 'divider' });\n}\n\n// Action buttons\nconst buttonElements = [\n  {\n    type: 'button',\n    text: { type: 'plain_text', text: '\ud83d\udd0e Open in Splunk', emoji: true },\n    url: d.splunk_alert_url || 'https://splunk.corp.com',\n    action_id: 'open_splunk'\n  },\n  {\n    type: 'button',\n    text: { type: 'plain_text', text: '\ud83d\udcc1 Create Ticket', emoji: true },\n    value: JSON.stringify({ incident_id: d.incident_id, rule_id: d.rule_id }),\n    action_id: 'create_ticket',\n    style: 'primary'\n  }\n];\n\n// Add pending containment buttons for High severity\nfor (const action of pendingActions) {\n  buttonElements.push({\n    type: 'button',\n    text: { type: 'plain_text', text: action.label, emoji: true },\n    value: JSON.stringify({ incident_id: d.incident_id, action_id: action.id, params: action.params }),\n    action_id: action.id,\n    style: 'danger'\n  });\n}\n\nblocks.push({ type: 'actions', elements: buttonElements });\n\n// Footer\nblocks.push({\n  type: 'context',\n  elements: [{ type: 'mrkdwn', text: `Splunk Alert: ${d.splunk_search_id || 'n/a'}  \u2502  n8n Incident: ${d.incident_id}  \u2502  Rule: ${d.rule_id}` }]\n});\n\nreturn {\n  channel: sev.channel,\n  extra_channels: extraChannels,\n  severity: d.severity,\n  incident_id: d.incident_id,\n  slack_payload: {\n    text: `${sev.emoji} ${d.severity.toUpperCase()} ALERT \u2014 ${d.rule_display_name || d.rule_id} [${d.incident_id}]`,\n    attachments: [\n      {\n        color: sev.color,\n        blocks: blocks\n      }\n    ]\n  }\n};"
+        "jsCode": "const d = $input.first().json;\n\n// ── Severity config ──────────────────────────────────────────────\nconst severityConfig = {\n  critical: { emoji: '🚨', channel: '#security-critical', ping: '<!subteam^SOC_ONCALL_ID> <!subteam^SOC_LEAD_ID>', sla: '15 minutes' },\n  high:     { emoji: '🔥', channel: '#security-alerts',   ping: '<!subteam^SOC_TEAM_ID>',                          sla: '30 minutes' },\n  medium:   { emoji: '⚠️',  channel: '#security-alerts',   ping: '',                                                 sla: '4 hours'   },\n  low:      { emoji: 'ℹ️',  channel: '#security-alerts',   ping: '',                                                 sla: '24 hours'  }\n};\nconst sev = severityConfig[d.severity] || severityConfig.medium;\n\n// Cloud rules also go to secondary channel\nconst extraChannels = [];\nif (d.rule_category === 'aws_cloud')   extraChannels.push('#aws-security');\nif (d.rule_category === 'azure_cloud') extraChannels.push('#azure-security');\n\n// ── Score bar (visual) ────────────────────────────────────────────\nconst score = Math.max(0, Math.min(100, Number(d.risk_score) || 0));\nconst filled = Math.round(score / 10);\nconst scoreBar = '█'.repeat(filled) + '░'.repeat(10 - filled) + ` ${score}/100`;\n\n// ── Text helpers ──────────────────────────────────────────────────\n// Escape &, <, > so alert data or Claude output cannot create links or @channel pings\nconst esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst cut = (s, max) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);\nconst section = text => ({ type: 'section', text: { type: 'mrkdwn', text: cut(text, 2900) } }); // Slack limit: 3000\n\n// ── IOC table rows ────────────────────────────────────────────────\n// Category workflows inject d.ioc_rows as an array of { label, value } objects\nconst iocRows = (d.ioc_rows || []).map(r => `• *${r.label}:* ${esc(cut(String(r.value), 300))}`).join('\\n');\n\n// ── Containment outcome (from SVC-ContainmentQueue) ───────────────\nconst statusText = {\n  done: '✅ Done', failed: '❌ FAILED', dry_run: '🧪 Dry run, not executed', blocked: '⛔ Not executed',\n  skipped: '⚪ Not executed', needs_approval: '⏸️ Needs analyst decision', manual: '👤 Do manually'\n};\nconst containmentLines = (d.containment_results || [])\n  .map(r => `• ${esc(r.label)}${r.target ? ` \\`${esc(r.target)}\\`` : ''} — ${statusText[r.status] || esc(r.status)} (${esc(r.detail)})`).join('\\n');\n\n// ── Actions waiting for an analyst ────────────────────────────────\nconst pendingLines = (d.pending_containment_actions || [])\n  .map(a => `• ${esc(a.label)}: \\`${esc(cut(Object.values(a.params || {}).flat().join(', '), 200))}\\``).join('\\n');\n\n// ── Manual next actions ───────────────────────────────────────────\nconst manualActions = (d.manual_actions || []).map(a => `• ${esc(cut(a, 400))}`).join('\\n');\n\n// ── Hunt queries ─────────────────────────────────────────────────\nconst huntQueries = (d.claude_hunt_queries || []).map((q, i) => `${i + 1}. \\`${esc(cut(q.replace(/[`\\n]/g, ' '), 800))}\\``).join('\\n');\n\n// ── Build Slack Block Kit payload ────────────────────────────────\nconst blocks = [\n  // Header\n  {\n    type: 'header',\n    text: { type: 'plain_text', text: cut(`${sev.emoji} ${d.severity.toUpperCase()} — ${d.rule_display_name || d.rule_id}`, 150), emoji: true }\n  },\n  // Incident metadata\n  {\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*Incident:* ${d.incident_id}  │  *Time:* ${esc(d.timestamp)}  │  *SLA:* ${sev.sla}\\n${sev.ping ? sev.ping + ' — Please acknowledge' : ''}` }\n  },\n  { type: 'divider' },\n  // Risk score bar\n  {\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*Risk Score:* ${d.risk_score ? `\\`${scoreBar}\\`` : 'not set by this rule'}` }\n  },\n  // IOC table\n  section(`*📊 KEY INDICATORS*\\n${iocRows || '_No IOCs extracted_'}`),\n  { type: 'divider' },\n  // Claude narrative\n  section(`*🤖 CLAUDE AI ANALYSIS* (AI-generated, verify before acting)\\n${esc(d.claude_narrative || 'Enrichment unavailable.')}\\n\\n*Confidence:* ${esc(d.claude_confidence || 'N/A')}  │  ${esc(d.claude_confidence_reason)}`)\n];\n\n// VT section (only if VT data present)\nif (typeof d.vt_score === 'number') {\n  blocks.push({\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*🔍 VIRUSTOTAL*  ${d.vt_emoji || ''} Score: ${d.vt_score}/100 (${d.vt_reputation})\\nCategories: ${esc(d.vt_categories)}  │  ASN: ${d.vt_asn || 'n/a'}  │  <${d.vt_link}|View Full Report →>` }\n  });\n}\n\n// Data exposure block (cloud exfil rules)\nif (d.data_exposure) {\n  blocks.push({ type: 'divider' });\n  blocks.push({\n    type: 'section',\n    text: { type: 'mrkdwn', text: `*📦 DATA EXPOSURE ESTIMATE*\\n• Buckets/Containers: ${esc(d.data_exposure.resources)}\\n• Volume: ${d.data_exposure.volume_mb} MB\\n• Classification: *${d.data_exposure.classification}*\\n• Time Window: ${d.data_exposure.window}` }\n  });\n}\n\nblocks.push({ type: 'divider' });\n\n// What the containment workflow did\nif (containmentLines) {\n  blocks.push(section(`*⚡ CONTAINMENT*\\n${containmentLines}`));\n  blocks.push({ type: 'divider' });\n}\n\n// Actions an analyst has to decide on\nif (pendingLines) {\n  blocks.push(section(`*⏸️ NEEDS ANALYST DECISION (not executed)*\\n${pendingLines}`));\n  blocks.push({ type: 'divider' });\n}\n\n// Manual next actions\nif (manualActions) {\n  blocks.push(section(`*📋 REQUIRED NEXT ACTIONS (manual)*\\n${manualActions}`));\n  blocks.push({ type: 'divider' });\n}\n\n// Hunt queries from Claude\nif (huntQueries) {\n  blocks.push(section(`*🔎 SUGGESTED HUNT QUERIES* (AI-generated, review before running)\\n${huntQueries}`));\n  blocks.push({ type: 'divider' });\n}\n\n// Link back to the Splunk results\nif (d.splunk_alert_url) {\n  blocks.push({\n    type: 'actions',\n    elements: [{ type: 'button', text: { type: 'plain_text', text: '🔎 Open in Splunk', emoji: true }, url: d.splunk_alert_url, action_id: 'open_splunk' }]\n  });\n}\n\n// Footer\nblocks.push({\n  type: 'context',\n  elements: [{ type: 'mrkdwn', text: `Splunk Alert: ${esc(d.splunk_search_id || 'n/a')}  │  n8n Incident: ${d.incident_id}  │  Rule: ${d.rule_id}` }]\n});\n\nreturn {\n  channel: sev.channel,\n  extra_channels: extraChannels,\n  severity: d.severity,\n  incident_id: d.incident_id,\n  slack_payload: {\n    text: `${sev.emoji} ${d.severity.toUpperCase()} ALERT — ${d.rule_display_name || d.rule_id} [${d.incident_id}]`,\n    blocks\n  }\n};"
       },
       "id": "code-build-blocks",
       "name": "Build Slack Block Kit Payload",
@@ -32,12 +32,17 @@
       "parameters": {
         "resource": "message",
         "operation": "post",
-        "channel": "={{ $json.channel }}",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $json.channel }}",
+          "mode": "name"
+        },
         "messageType": "block",
-        "blocksUi": "={{ JSON.stringify($json.slack_payload.attachments[0].blocks) }}",
+        "text": "={{ $json.slack_payload.text }}",
+        "blocksUi": "={{ JSON.stringify({ blocks: $json.slack_payload.blocks }) }}",
         "otherOptions": {
-          "text": "={{ $json.slack_payload.text }}",
-          "attachments": "={{ JSON.stringify([{ color: $json.slack_payload.attachments[0].color }]) }}"
+          "includeLinkToWorkflow": false
         }
       },
       "id": "slack-post-primary",
@@ -53,16 +58,23 @@
           "id": "slack-bot-token",
           "name": "Slack Bot Token"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
       "parameters": {
         "conditions": {
           "options": {
-            "caseSensitive": false
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
           },
           "conditions": [
             {
+              "id": "c1",
               "leftValue": "={{ $json.extra_channels.length }}",
               "rightValue": 0,
               "operator": {
@@ -70,13 +82,15 @@
                 "operation": "gt"
               }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
       "id": "if-extra-channels",
       "name": "Has Extra Channels?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 2.2,
       "position": [
         680,
         380
@@ -86,11 +100,17 @@
       "parameters": {
         "resource": "message",
         "operation": "post",
-        "channel": "={{ $json.extra_channels[0] }}",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $json.extra_channels[0] }}",
+          "mode": "name"
+        },
         "messageType": "block",
-        "blocksUi": "={{ JSON.stringify($json.slack_payload.attachments[0].blocks) }}",
+        "text": "={{ $json.slack_payload.text }}",
+        "blocksUi": "={{ JSON.stringify({ blocks: $json.slack_payload.blocks }) }}",
         "otherOptions": {
-          "text": "={{ $json.slack_payload.text }}"
+          "includeLinkToWorkflow": false
         }
       },
       "id": "slack-post-secondary",
@@ -106,7 +126,10 @@
           "id": "slack-bot-token",
           "name": "Slack Bot Token"
         }
-      }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     }
   ],
   "connections": {
@@ -128,9 +151,7 @@
             "node": "Post to Primary Channel",
             "type": "main",
             "index": 0
-          }
-        ],
-        [
+          },
           {
             "node": "Has Extra Channels?",
             "type": "main",
@@ -156,7 +177,7 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "description": "Shared sub-workflow: accepts enriched incident payload and posts formatted Slack Block Kit message. Routes Critical\u2192#security-critical, High/Medium\u2192#security-alerts, plus cloud alerts to #aws-security or #azure-security. Credential setup: create a Slack Bot Token credential with bot scopes: chat:write, chat:write.public."
+    "description": "Shared sub-workflow: accepts enriched incident payload and posts formatted Slack Block Kit message. Routes Critical→#security-critical, High/Medium→#security-alerts, plus cloud alerts to #aws-security or #azure-security. Credential setup: create a Slack Bot Token credential with bot scopes: chat:write, chat:write.public."
   },
   "id": "c7d6ddaa"
 }
