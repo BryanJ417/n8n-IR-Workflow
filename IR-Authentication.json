@@ -8,7 +8,7 @@
       "id": "trigger-001",
       "name": "Execute Workflow Trigger",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
-      "typeVersion": 1,
+      "typeVersion": 1.1,
       "position": [
         240,
         400
@@ -16,26 +16,90 @@
     },
     {
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": false
-          },
-          "conditions": [
+        "rules": {
+          "values": [
             {
-              "leftValue": "={{ $json.rule_id }}",
-              "rightValue": "brute_force_detection",
-              "operator": {
-                "type": "string",
-                "operation": "equals"
-              }
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r0",
+                    "leftValue": "={{ $json.rule_id }}",
+                    "rightValue": "brute_force_detection",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "brute_force_detection"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r1",
+                    "leftValue": "={{ $json.rule_id }}",
+                    "rightValue": "account_lockout_spike",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "account_lockout_spike"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r2",
+                    "leftValue": "={{ $json.rule_id }}",
+                    "rightValue": "multiple_failed_logins",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "multiple_failed_logins"
             }
           ]
+        },
+        "options": {
+          "fallbackOutput": 2
         }
       },
       "id": "switch-rule",
       "name": "Route by Rule ID",
       "type": "n8n-nodes-base.switch",
-      "typeVersion": 3,
+      "typeVersion": 3.2,
       "position": [
         460,
         400
@@ -46,12 +110,41 @@
       "parameters": {
         "workflowId": {
           "__rl": true,
-          "value": "SVC-VirusTotalLookup",
-          "mode": "name"
+          "value": "e266441f",
+          "mode": "list",
+          "cachedResultName": "SVC-VirusTotalLookup"
         },
         "workflowInputs": {
-          "value": "={{ { ioc_type: 'ip', ioc_value: $json.fields.src_ip } }}",
-          "schema": []
+          "mappingMode": "defineBelow",
+          "value": {
+            "ioc_type": "ip",
+            "ioc_value": "={{ $json.fields.src_ip }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "ioc_type",
+              "displayName": "ioc_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "ioc_value",
+              "displayName": "ioc_value",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
         },
         "options": {
           "waitForSubWorkflow": true
@@ -60,15 +153,50 @@
       "id": "vt-ip-lookup",
       "name": "VT: Lookup src_ip",
       "type": "n8n-nodes-base.executeWorkflow",
-      "typeVersion": 2,
+      "typeVersion": 1.2,
       "position": [
         700,
         200
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.fields.src_ip_public }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-public-ip",
+      "name": "Public IP?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        340
       ]
     },
     {
       "parameters": {
-        "url": "=https://api.abuseipdb.com/api/v2/check?ipAddress={{ $('Execute Workflow Trigger').first().json.fields.src_ip }}&maxAgeInDays=90&verbose=true",
+        "url": "=https://api.abuseipdb.com/api/v2/check?ipAddress={{ encodeURIComponent($('Execute Workflow Trigger').first().json.fields.src_ip) }}&maxAgeInDays=90",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
@@ -76,7 +204,8 @@
             "response": {
               "neverError": true
             }
-          }
+          },
+          "timeout": 15000
         }
       },
       "id": "http-abuseipdb",
@@ -84,7 +213,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        700,
+        820,
         340
       ],
       "credentials": {
@@ -93,19 +222,44 @@
           "name": "AbuseIPDB API Key"
         }
       },
-      "notes": "Header: Key: <your AbuseIPDB API key>"
+      "notes": "Header: Key: <your AbuseIPDB API key>",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dwineventlog src_ip%3D{{ $('Execute Workflow Trigger').first().json.fields.src_ip }} earliest%3D-24h%40h latest%3Dnow | stats count by EventCode | head 10&output_mode=json&count=10",
+        "method": "POST",
+        "url": "https://YOUR-SPLUNK:8089/services/search/jobs",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "search",
+              "value": "=search index=windows src_ip=\"{{ $('Execute Workflow Trigger').first().json.spl.src_ip }}\" earliest=-24h@h latest=now | stats count by EventCode | sort - count | head 10"
+            },
+            {
+              "name": "exec_mode",
+              "value": "oneshot"
+            },
+            {
+              "name": "output_mode",
+              "value": "json"
+            },
+            {
+              "name": "count",
+              "value": "10"
+            }
+          ]
+        },
         "options": {
           "response": {
             "response": {
               "neverError": true
             }
-          }
+          },
+          "timeout": 15000
         }
       },
       "id": "http-splunk-prior",
@@ -122,11 +276,13 @@
           "name": "Splunk API Key"
         }
       },
-      "notes": "Replace YOUR-SPLUNK with your Splunk host. Uses Basic Auth or Splunk token."
+      "notes": "Splunk REST API (management port 8089). A oneshot search returns { results: [...] } in the same response.",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "mode": "waitForAll",
+        "mode": "append",
+        "numberInputs": 3,
         "options": {}
       },
       "id": "merge-tier1",
@@ -140,7 +296,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Gather results from all 3 parallel branches\nconst alert = $('Execute Workflow Trigger').first().json;\nconst vtResult = $('VT: Lookup src_ip').first().json || {};\nconst abuseResult = $('AbuseIPDB: Check src_ip').first().json?.data || {};\nconst splunkPrior = $('Splunk: Prior Activity (24h)').first().json || {};\n\nconst fields = alert.fields || {};\nconst src_ip = fields.src_ip || 'unknown';\nconst unique_accounts = fields.unique_accounts || 0;\nconst total_attempts = fields.total_attempts || fields.count || 0;\nconst attack_type = fields.attack_type || 'brute force';\nconst attempts_per_account = fields.attempts_per_account || 0;\nconst attack_duration = fields.attack_duration || 'unknown';\n\n// AbuseIPDB fields\nconst abuseScore = abuseResult.abuseConfidenceScore || 0;\nconst abuseISP = abuseResult.isp || 'unknown';\nconst abuseUsageType = abuseResult.usageType || 'unknown';\nconst abuseCountry = abuseResult.countryCode || vtResult.vt_country || 'unknown';\n\n// Prior Splunk activity summary\nconst priorActivity = splunkPrior.results\n  ? `${splunkPrior.results.length} event types in last 24h from this IP`\n  : 'No prior activity found';\n\n// IOC rows for Slack\nconst ioc_rows = [\n  { label: 'Source IP', value: src_ip },\n  { label: 'VT Score', value: `${vtResult.vt_emoji || ''} ${vtResult.vt_score || 0}/100 (${vtResult.vt_reputation || 'unknown'})` },\n  { label: 'AbuseIPDB Score', value: `${abuseScore}/100 (${abuseUsageType})` },\n  { label: 'Country/ASN', value: `${abuseCountry} / ${vtResult.vt_asn || 'unknown'}` },\n  { label: 'Attack Type', value: attack_type },\n  { label: 'Accounts Targeted', value: `${unique_accounts}` },\n  { label: 'Total Attempts', value: `${total_attempts}` },\n  { label: 'Attack Duration', value: attack_duration },\n  { label: 'Prior Activity', value: priorActivity }\n];\n\n// Build Claude context block\nconst alert_context_block = `ALERT CONTEXT:\nRule: ${alert.rule_id}\nTimestamp: ${alert.timestamp}\nSource IP: ${src_ip}\nVirusTotal Result: ${vtResult.vt_reputation || 'unknown'} (score: ${vtResult.vt_score || 0}/100, categories: ${vtResult.vt_categories || 'none'})\nAbuseIPDB Score: ${abuseScore}/100 (ISP: ${abuseISP}, usage: ${abuseUsageType})\nIP Country/ASN: ${abuseCountry} / ${vtResult.vt_asn || 'unknown'}\nAttack Pattern: ${attack_type}\nAccounts Targeted: ${unique_accounts} accounts\nAttempts: ${total_attempts} total, ${attempts_per_account} avg per account\nAttack Duration: ${attack_duration}\nPrevious activity from this IP in your environment (last 24h): ${priorActivity}`;\n\nconst task_instruction = `TASK: This IP just attempted to authenticate to our environment.\nTell me:\n1. What type of threat actor infrastructure does this IP represent (botnet, proxy, known APT, Tor exit node, etc.)?\n2. What credential attack technique is being used and what is the attacker's end goal?\n3. What is likely to happen next if this attack succeeds?\n4. What is the urgency given the accounts being targeted?`;\n\n// Containment actions (for ContainmentQueue)\nconst containment_actions = [];\nconst pending_containment_actions = []; // shown as Slack approval buttons\nconst containment_taken = [];           // shown as completed checkmarks\n\nif (alert.severity === 'critical') {\n  containment_actions.push({ id: 'firewall_block', type: 'firewall_block', label: '\ud83d\udeab Block IP (24h)', params: { src_ip, ttl_hours: 24 }, auto_execute: true });\n} else if (alert.severity === 'high') {\n  pending_containment_actions.push({ id: 'firewall_block', type: 'firewall_block', label: '\ud83d\udeab Block IP (24h TTL)', params: { src_ip, ttl_hours: 24 } });\n}\n\nconst manual_actions = [\n  `Verify if any targeted accounts had successful logins from ${src_ip} in the alert window`,\n  `Force password reset for targeted admin accounts if any`,\n  `Threat hunt: search VPN, email, and cloud auth logs for ${src_ip}`,\n  `Check if ${src_ip} appears in threat intel feeds or is part of a broader campaign`\n];\n\nreturn {\n  ...alert,\n  src_ip,\n  vt_score: vtResult.vt_score,\n  vt_reputation: vtResult.vt_reputation,\n  vt_emoji: vtResult.vt_emoji,\n  vt_categories: vtResult.vt_categories,\n  vt_asn: vtResult.vt_asn,\n  vt_link: vtResult.vt_link,\n  abuseipdb_score: abuseScore,\n  ioc_rows,\n  alert_context_block,\n  task_instruction,\n  containment_actions,\n  pending_containment_actions,\n  containment_taken,\n  manual_actions,\n  category: 'authentication'\n};"
+        "jsCode": "// Gather results from the parallel branches\n// Nodes on a branch that did not run for this rule give {}\nconst out = name => ($(name).isExecuted ? $(name).first()?.json : null) || {};\n// Splunk result rows, or null when the search failed or did not run\nconst rows = name => (Array.isArray(out(name).results) ? out(name).results : null);\n\nconst alert = $('Execute Workflow Trigger').first().json;\nconst vtResult = out('VT: Lookup src_ip');\nconst abuseResult = out('AbuseIPDB: Check src_ip').data;\nconst priorRows = rows('Splunk: Prior Activity (24h)');\nconst lockoutRows = rows('Splunk: Lockout Source IP Check');\nconst hibp = out('HIBP: Check Account in Breach DB');\n\nconst fields = alert.fields || {};\nconst src_ip = fields.src_ip || 'not in alert';\nconst unique_accounts = fields.unique_accounts || fields.unique_locked_accounts || 0;\nconst accounts = [fields.targeted_accounts, fields.attempted_accounts, fields.locked_accounts].find(l => l.length) || [];\nconst total_attempts = fields.total_attempts || fields.count || 0;\nconst attack_type = fields.attack_type || (alert.rule_id === 'account_lockout_spike' ? 'account lockouts' : 'brute force');\nconst attempts_per_account = fields.attempts_per_account || (unique_accounts ? Math.round(total_attempts / unique_accounts) : 0);\nconst attack_duration = fields.attack_duration || 'unknown';\n\n// AbuseIPDB fields\nconst abuseScore = abuseResult?.abuseConfidenceScore ?? null;\nconst abuseText = abuseScore === null ? 'no result' : `${abuseScore}/100 (${abuseResult.usageType || 'unknown usage'}, ISP: ${abuseResult.isp || 'unknown'})`;\nconst abuseCountry = abuseResult?.countryCode || vtResult.vt_country || 'unknown';\n\n// Prior Splunk activity summary\nlet priorActivity = 'lookup unavailable';\nif (lockoutRows) priorActivity = `lockouts by source: ${lockoutRows.map(r => `${r.Caller_Computer_Name} (${r.count})`).join(', ') || 'none found'}`;\nelse if (priorRows) priorActivity = priorRows.length ? `Event IDs in last 24h: ${priorRows.map(r => `${r.EventCode} (${r.count})`).join(', ')}` : 'none found in last 24h';\nelse if (alert.rule_id === 'multiple_failed_logins') priorActivity = 'not checked for this rule';\n\n// HIBP only runs for spraying/stuffing against email-style accounts\nlet breachText = 'not checked';\nif (hibp.statusCode === 200) breachText = `${accounts[0]} is in ${hibp.body?.length || 0} known breaches`;\nelse if (hibp.statusCode === 404) breachText = `${accounts[0]} is in no known breach`;\nelse if (hibp.statusCode) breachText = 'lookup failed';\n\n// IOC rows for Slack\nconst ioc_rows = [\n  { label: 'Source IP', value: src_ip },\n  { label: 'VT Score', value: `${vtResult.vt_emoji || ''} ${vtResult.vt_score ?? 'N/A'}/100 (${vtResult.vt_reputation || 'unknown'})` },\n  { label: 'AbuseIPDB Score', value: abuseText },\n  { label: 'Country/ASN', value: `${abuseCountry} / ${vtResult.vt_asn || 'unknown'}` },\n  { label: 'Attack Type', value: attack_type },\n  { label: 'Accounts Targeted', value: `${unique_accounts} (${accounts.slice(0, 5).join(', ') || 'names not in alert'})` },\n  { label: 'Total Attempts', value: `${total_attempts}` },\n  { label: 'Attack Duration', value: attack_duration },\n  { label: 'Prior Activity', value: priorActivity },\n  { label: 'Breach Check (HIBP)', value: breachText }\n];\n\n// Build Claude context block\nconst alert_context_block = `ALERT CONTEXT:\nRule: ${alert.rule_id}\nTimestamp: ${alert.timestamp}\nSource IP: ${src_ip}\nVirusTotal Result: ${vtResult.vt_reputation || 'unknown'} (score: ${vtResult.vt_score ?? 'N/A'}/100, categories: ${vtResult.vt_categories || 'none'})\nAbuseIPDB Score: ${abuseText}\nIP Country/ASN: ${abuseCountry} / ${vtResult.vt_asn || 'unknown'}\nAttack Pattern: ${attack_type}\nAccounts Targeted: ${unique_accounts} accounts (${accounts.slice(0, 10).join(', ') || 'names not in alert'})\nAttempts: ${total_attempts} total, ${attempts_per_account} avg per account\nAttack Duration: ${attack_duration}\nPrevious activity from this IP in your environment (last 24h): ${priorActivity}\nBreach check: ${breachText}`;\n\nconst task_instruction = `TASK: Suspicious authentication activity was detected in our environment.\nTell me:\n1. What type of threat actor infrastructure does this IP represent (botnet, proxy, known APT, Tor exit node, etc.)?\n2. What credential attack technique is being used and what is the attacker's end goal?\n3. What is likely to happen next if this attack succeeds?\n4. What is the urgency given the accounts being targeted?`;\n\n// Containment actions (for ContainmentQueue)\nconst containment_actions = [];\nconst pending_containment_actions = []; // listed in Slack for an analyst to decide\n\nif (alert.severity === 'critical' && fields.src_ip) {\n  containment_actions.push({ id: 'firewall_block', type: 'firewall_block', label: '🚫 Block IP (24h)', params: { src_ip, ttl_hours: 24 } });\n} else if (alert.severity === 'high' && fields.src_ip) {\n  pending_containment_actions.push({ id: 'firewall_block', type: 'firewall_block', label: '🚫 Block IP (24h TTL)', params: { src_ip, ttl_hours: 24 } });\n}\n\nconst manual_actions = fields.src_ip ? [\n  `Verify if any targeted accounts had successful logins from ${src_ip} in the alert window`,\n  `Force password reset for targeted admin accounts if any`,\n  `Threat hunt: search VPN, email, and cloud auth logs for ${src_ip}`,\n  `Check if ${src_ip} appears in threat intel feeds or is part of a broader campaign`\n] : [\n  `Find what is locking the accounts: ${priorActivity}`,\n  `Check service accounts and scheduled tasks for expired passwords`,\n  `Check whether any locked account logged on successfully afterwards`\n];\n\nreturn {\n  ...alert,\n  src_ip,\n  vt_score: vtResult.vt_score,\n  vt_reputation: vtResult.vt_reputation,\n  vt_emoji: vtResult.vt_emoji,\n  vt_categories: vtResult.vt_categories,\n  vt_asn: vtResult.vt_asn,\n  vt_link: vtResult.vt_link,\n  abuseipdb_score: abuseScore,\n  ioc_rows,\n  alert_context_block,\n  task_instruction,\n  containment_actions,\n  pending_containment_actions,\n  manual_actions,\n  category: 'authentication'\n};"
       },
       "id": "code-assemble-auth",
       "name": "Assemble Auth Context",
@@ -153,15 +309,39 @@
     },
     {
       "parameters": {
-        "url": "=https://YOUR-SPLUNK/services/search/jobs/export?search=search index%3Dwineventlog EventCode%3D4740 earliest%3D-15m%40m latest%3Dnow | stats count by src_ip | sort -count | head 5&output_mode=json&count=5",
+        "method": "POST",
+        "url": "https://YOUR-SPLUNK:8089/services/search/jobs",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "search",
+              "value": "search index=windows EventCode=4740 earliest=-15m@m latest=now | stats count by Caller_Computer_Name | sort - count | head 5"
+            },
+            {
+              "name": "exec_mode",
+              "value": "oneshot"
+            },
+            {
+              "name": "output_mode",
+              "value": "json"
+            },
+            {
+              "name": "count",
+              "value": "5"
+            }
+          ]
+        },
         "options": {
           "response": {
             "response": {
               "neverError": true
             }
-          }
+          },
+          "timeout": 15000
         }
       },
       "id": "http-splunk-lockout-src",
@@ -177,46 +357,67 @@
           "id": "splunk-api-key",
           "name": "Splunk API Key"
         }
-      }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Splunk REST API (management port 8089). A oneshot search returns { results: [...] } in the same response."
     },
     {
       "parameters": {
         "conditions": {
           "options": {
-            "caseSensitive": false
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
           },
           "conditions": [
             {
-              "leftValue": "={{ $json.fields.attack_type }}",
-              "rightValue": "Password Spraying",
+              "id": "c1",
+              "leftValue": "={{ $json.fields.attack_type !== 'Password Guessing' && /^[^@\\s]+@[^@\\s]+$/.test($json.fields.targeted_accounts[0] || '') }}",
+              "rightValue": "",
               "operator": {
-                "type": "string",
-                "operation": "equals"
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
               }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
       "id": "if-spray-vs-stuffing",
       "name": "Spray vs Stuffing?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 2.2,
       "position": [
         700,
         760
-      ]
+      ],
+      "notes": "In event 4625, stuffing and spraying look the same, so both go to HIBP. Skipped for password guessing and for accounts that are not email addresses: HIBP only knows emails, and internal account names should not be sent to it."
     },
     {
       "parameters": {
-        "url": "=https://haveibeenpwned.com/api/v3/breachedaccount/{{ $('Execute Workflow Trigger').first().json.fields.attempted_accounts[0] || 'test' }}?truncateResponse=false",
+        "url": "=https://haveibeenpwned.com/api/v3/breachedaccount/{{ encodeURIComponent($('Execute Workflow Trigger').first().json.fields.targeted_accounts[0]) }}",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "options": {
           "response": {
             "response": {
-              "neverError": true
+              "neverError": true,
+              "fullResponse": true
             }
-          }
+          },
+          "timeout": 15000
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "User-Agent",
+              "value": "n8n-ir-workflow"
+            }
+          ]
         }
       },
       "id": "http-hibp",
@@ -233,18 +434,59 @@
           "name": "HIBP API Key"
         }
       },
-      "notes": "HaveIBeenPwned API v3 \u2014 requires paid key for /breachedaccount endpoint"
+      "notes": "HaveIBeenPwned API v3. Needs a paid key in header hibp-api-key. 404 means the account is in no known breach.",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
         "workflowId": {
           "__rl": true,
-          "value": "SVC-ClaudeEnrichment",
-          "mode": "name"
+          "value": "173737bd",
+          "mode": "list",
+          "cachedResultName": "SVC-ClaudeEnrichment"
         },
         "workflowInputs": {
-          "value": "={{ { category: $json.category, alert_context_block: $json.alert_context_block, task_instruction: $json.task_instruction } }}",
-          "schema": []
+          "mappingMode": "defineBelow",
+          "value": {
+            "category": "={{ $json.category }}",
+            "alert_context_block": "={{ $json.alert_context_block }}",
+            "task_instruction": "={{ $json.task_instruction }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "alert_context_block",
+              "displayName": "alert_context_block",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "task_instruction",
+              "displayName": "task_instruction",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
         },
         "options": {
           "waitForSubWorkflow": true
@@ -253,11 +495,12 @@
       "id": "exec-claude",
       "name": "Claude: Enrich Alert",
       "type": "n8n-nodes-base.executeWorkflow",
-      "typeVersion": 2,
+      "typeVersion": 1.2,
       "position": [
         1380,
         340
-      ]
+      ],
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
@@ -276,24 +519,31 @@
       "parameters": {
         "conditions": {
           "options": {
-            "caseSensitive": false
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
           },
           "conditions": [
             {
-              "leftValue": "={{ ['critical', 'high'].includes($json.severity) && $json.containment_actions.length > 0 }}",
-              "rightValue": true,
+              "id": "c1",
+              "leftValue": "={{ $json.containment_actions.length > 0 }}",
+              "rightValue": "",
               "operator": {
                 "type": "boolean",
-                "operation": "true"
+                "operation": "true",
+                "singleValue": true
               }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
       "id": "if-needs-containment",
       "name": "Needs Containment?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 2.2,
       "position": [
         1600,
         520
@@ -303,36 +553,86 @@
       "parameters": {
         "workflowId": {
           "__rl": true,
-          "value": "SVC-ContainmentQueue",
-          "mode": "name"
+          "value": "2c735cda",
+          "mode": "list",
+          "cachedResultName": "SVC-ContainmentQueue"
         },
         "workflowInputs": {
-          "value": "={{ { severity: $json.severity, actions: $json.containment_actions, incident_id: $json.incident_id, rule_id: $json.rule_id } }}",
-          "schema": []
+          "mappingMode": "defineBelow",
+          "value": {
+            "severity": "={{ $json.severity }}",
+            "actions": "={{ $json.containment_actions }}",
+            "incident_id": "={{ $json.incident_id }}",
+            "rule_id": "={{ $json.rule_id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "severity",
+              "displayName": "severity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "actions",
+              "displayName": "actions",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "array",
+              "removed": false
+            },
+            {
+              "id": "incident_id",
+              "displayName": "incident_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            },
+            {
+              "id": "rule_id",
+              "displayName": "rule_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string",
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
         },
         "options": {
-          "waitForSubWorkflow": false
+          "waitForSubWorkflow": true
         }
       },
       "id": "exec-containment",
       "name": "Containment Queue",
       "type": "n8n-nodes-base.executeWorkflow",
-      "typeVersion": 2,
+      "typeVersion": 1.2,
       "position": [
         1820,
         520
-      ]
+      ],
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
     },
     {
       "parameters": {
         "workflowId": {
           "__rl": true,
-          "value": "SVC-SlackNotify",
-          "mode": "name"
-        },
-        "workflowInputs": {
-          "value": "={{ $json }}",
-          "schema": []
+          "value": "c7d6ddaa",
+          "mode": "list",
+          "cachedResultName": "SVC-SlackNotify"
         },
         "options": {
           "waitForSubWorkflow": false
@@ -341,9 +641,9 @@
       "id": "exec-slack",
       "name": "Slack: Send Alert",
       "type": "n8n-nodes-base.executeWorkflow",
-      "typeVersion": 2,
+      "typeVersion": 1.2,
       "position": [
-        1820,
+        2260,
         340
       ]
     },
@@ -355,44 +655,45 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "contentType": "json",
-        "body": {
-          "event": {
-            "incident_id": "={{ $json.incident_id }}",
-            "rule_id": "={{ $json.rule_id }}",
-            "rule_category": "={{ $json.rule_category }}",
-            "severity": "={{ $json.severity }}",
-            "risk_score": "={{ $json.risk_score }}",
-            "src_ip": "={{ $json.src_ip }}",
-            "vt_score": "={{ $json.vt_score }}",
-            "abuseipdb_score": "={{ $json.abuseipdb_score }}",
-            "auto_contained": "={{ $json.containment_actions.length > 0 }}",
-            "timestamp": "={{ $json.received_at }}"
-          },
-          "sourcetype": "n8n:soar:incident",
-          "index": "security_automation"
-        },
         "options": {
           "response": {
             "response": {
               "neverError": true
             }
-          }
-        }
+          },
+          "timeout": 15000
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: { incident_id: $json.incident_id, rule_id: $json.rule_id, rule_category: $json.rule_category, severity: $json.severity, risk_score: $json.risk_score, src_ip: $json.fields.src_ip, host: $json.fields.host, principal: $json.fields.principal, vt_score: $json.vt_score, auto_contained: $json.auto_contained, abuseipdb_score: $json.abuseipdb_score, containment: $json.containment_results.map(r => r.id + ':' + r.status), timestamp: $json.received_at }, sourcetype: 'n8n:soar:incident', index: 'security_automation' }) }}"
       },
       "id": "http-splunk-hec",
       "name": "Log Incident to Splunk HEC",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1820,
-        460
+        2260,
+        540
       ],
       "credentials": {
         "httpHeaderAuth": {
           "id": "splunk-hec-token",
           "name": "Splunk HEC Token"
         }
-      }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Attach the real containment outcome so Slack and the Splunk log report what happened, not what was planned\nconst alert = $('Merge Claude Results').first().json;\nconst queue = $('Containment Queue');\nlet containment_results = [];\nif (queue.isExecuted) {\n  containment_results = queue.first()?.json?.containment_results ||\n    alert.containment_actions.map(a => ({ id: a.id, type: a.type, label: a.label, target: '', status: 'failed', detail: 'containment workflow error — act manually' }));\n}\nreturn {\n  ...alert,\n  containment_results,\n  auto_contained: containment_results.some(r => r.status === 'done' && r.type !== 'pagerduty_page')\n};"
+      },
+      "id": "code-apply-containment",
+      "name": "Apply Containment Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2040,
+        520
+      ]
     }
   ],
   "connections": {
@@ -416,7 +717,7 @@
             "index": 0
           },
           {
-            "node": "AbuseIPDB: Check src_ip",
+            "node": "Public IP?",
             "type": "main",
             "index": 0
           },
@@ -433,7 +734,7 @@
             "index": 0
           },
           {
-            "node": "AbuseIPDB: Check src_ip",
+            "node": "Public IP?",
             "type": "main",
             "index": 0
           },
@@ -450,7 +751,7 @@
             "index": 0
           },
           {
-            "node": "AbuseIPDB: Check src_ip",
+            "node": "Public IP?",
             "type": "main",
             "index": 0
           },
@@ -508,14 +809,14 @@
     },
     "Spray vs Stuffing?": {
       "main": [
-        [],
         [
           {
             "node": "HIBP: Check Account in Breach DB",
             "type": "main",
             "index": 0
           }
-        ]
+        ],
+        []
       ]
     },
     "HIBP: Check Account in Breach DB": {
@@ -566,21 +867,7 @@
       "main": [
         [
           {
-            "node": "Slack: Send Alert",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
             "node": "Needs Containment?",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Log Incident to Splunk HEC",
             "type": "main",
             "index": 0
           }
@@ -596,6 +883,51 @@
             "index": 0
           }
         ],
+        [
+          {
+            "node": "Apply Containment Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Containment Queue": {
+      "main": [
+        [
+          {
+            "node": "Apply Containment Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Containment Result": {
+      "main": [
+        [
+          {
+            "node": "Slack: Send Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Incident to Splunk HEC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Public IP?": {
+      "main": [
+        [
+          {
+            "node": "AbuseIPDB: Check src_ip",
+            "type": "main",
+            "index": 0
+          }
+        ],
         []
       ]
     }
@@ -604,7 +936,7 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "description": "Handles rules: brute_force_detection (High), account_lockout_spike (Medium), multiple_failed_logins (High/Critical). Tier 1: VirusTotal IP + AbuseIPDB + Splunk 24h context + rule-specific enrichment. Tier 2: firewall block (Critical=auto, High=Slack button). Sends enriched Slack message via SVC-SlackNotify. Logs to Splunk HEC index=security_automation. Replace YOUR-SPLUNK with your actual Splunk host."
+    "description": "Handles rules: brute_force_detection, account_lockout_spike, multiple_failed_logins. Enrichment: VirusTotal and AbuseIPDB (public IPs only), Splunk context, HIBP when the first targeted account is an email address. Firewall block: automatic at Critical (subject to SVC-ContainmentQueue guardrails), listed for the analyst at High. Sends Slack via SVC-SlackNotify and logs to Splunk HEC index=security_automation. Replace YOUR-SPLUNK with your Splunk host."
   },
   "id": "9a2c6584"
 }
