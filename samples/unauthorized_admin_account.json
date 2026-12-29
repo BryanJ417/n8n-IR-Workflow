@@ -1,0 +1,17 @@
+{
+  "sid": "scheduler__admin__search__unauthorized_admin_account_at_1767000000_6",
+  "search_name": "unauthorized_admin_account",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__unauthorized_admin_account_at_1767000000_6",
+  "result": {
+    "creation_time": "1767000000",
+    "Account_Name": "helpdesk2",
+    "creator": "asmith",
+    "created_on": "srv-app02.corp.example",
+    "time_delta": "140",
+    "suspicious_name": "No",
+    "severity": "High",
+    "mitre_attack": "T1136.001 - Create Account: Local Account"
+  }
+}

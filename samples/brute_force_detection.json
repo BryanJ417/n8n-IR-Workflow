@@ -1,0 +1,17 @@
+{
+  "sid": "scheduler__admin__search__brute_force_detection_at_1767000000_1",
+  "search_name": "brute_force_detection",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__brute_force_detection_at_1767000000_1",
+  "result": {
+    "_time": "1767000000",
+    "src_ip": "203.0.113.45",
+    "Computer": "vpn01.corp.example",
+    "count": "47",
+    "unique_accounts": "1",
+    "attempted_accounts": "jdoe",
+    "severity": "High",
+    "mitre_attack": "T1110 - Brute Force"
+  }
+}

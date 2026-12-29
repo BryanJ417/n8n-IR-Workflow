@@ -1,0 +1,22 @@
+{
+  "sid": "scheduler__admin__search__privileged_role_assignment_at_1767000000_10",
+  "search_name": "privileged_role_assignment",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__privileged_role_assignment_at_1767000000_10",
+  "result": {
+    "_time": "1767000000",
+    "alert_title": "Privileged Role Assignment Detected: admin@example.com",
+    "actor": "admin@example.com",
+    "roles_assigned": "Global Administrator",
+    "target_users": "contractor@example.com",
+    "assignment_types": "PIM Eligible Assignment",
+    "is_pim_bypass": "0",
+    "scopes": "/",
+    "actor_ips": "198.51.100.77",
+    "assignment_count": "1",
+    "risk_score": "70",
+    "first_seen": "1767000000",
+    "last_seen": "1767000000"
+  }
+}

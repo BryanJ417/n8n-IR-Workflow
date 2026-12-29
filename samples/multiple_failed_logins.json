@@ -1,0 +1,25 @@
+{
+  "sid": "scheduler__admin__search__multiple_failed_logins_at_1767000000_2",
+  "search_name": "multiple_failed_logins",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__multiple_failed_logins_at_1767000000_2",
+  "result": {
+    "first_attempt": "1767000000",
+    "last_attempt": "1767000540",
+    "src_ip": "198.51.100.23",
+    "Computer": "dc01.corp.example",
+    "unique_accounts": "24",
+    "total_attempts": "48",
+    "attempts_per_account": "2.00",
+    "attack_duration": "00:09:00",
+    "attack_type": "Password Spraying",
+    "targeted_accounts": [
+      "asmith@example.com",
+      "jdoe@example.com",
+      "mlee@example.com"
+    ],
+    "severity": "Critical",
+    "mitre_attack": "T1110.003 - Password Spraying"
+  }
+}
