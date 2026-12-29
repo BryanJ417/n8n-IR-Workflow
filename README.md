@@ -155,7 +155,7 @@ Save each search as an alert named after its rule (for example `pass_the_hash`),
 The webhook requires the header from *Splunk Webhook Auth*, but Splunk's built-in webhook action only takes a URL and cannot send one. Either:
 
 - put a reverse proxy in front of n8n that accepts only Splunk's address and adds the header, or
-- set the webhook node's authentication to None and enter your Splunk server's IP in its **IP(s) Whitelist** option
+- set the webhook node's authentication to None and enter your Splunk server's IP in its **IP(s) Allowlist** option
 
 Do not leave the webhook open: anyone who can reach it could trigger containment.
 
