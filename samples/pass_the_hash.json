@@ -1,0 +1,25 @@
+{
+  "sid": "scheduler__admin__search__pass_the_hash_at_1767000000_4",
+  "search_name": "pass_the_hash",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__pass_the_hash_at_1767000000_4",
+  "result": {
+    "first_seen": "1767000000",
+    "last_seen": "1767000300",
+    "Account_Name": "jdoe",
+    "src_ip": "10.20.4.17",
+    "Workstation_Name": "WKS-017",
+    "count": "9",
+    "unique_targets": "6",
+    "target_systems": [
+      "fs01.corp.example",
+      "fs02.corp.example",
+      "sql01.corp.example"
+    ],
+    "timespan": "00:05:00",
+    "risk_score": "80",
+    "severity": "Critical",
+    "mitre_attack": "T1550.002 - Pass the Hash"
+  }
+}

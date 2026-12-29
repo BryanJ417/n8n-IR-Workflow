@@ -1,0 +1,17 @@
+{
+  "sid": "scheduler__admin__search__account_lockout_spike_at_1767000000_3",
+  "search_name": "account_lockout_spike",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__account_lockout_spike_at_1767000000_3",
+  "result": {
+    "_time": "1767000000",
+    "count": "14",
+    "unique_locked_accounts": "9",
+    "locked_accounts": "asmith\njdoe\nmlee",
+    "avg_lockouts": "1.8",
+    "threshold": "4.1",
+    "severity": "Medium",
+    "mitre_attack": "T1110.001 - Password Guessing"
+  }
+}

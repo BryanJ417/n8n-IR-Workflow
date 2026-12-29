@@ -1,0 +1,20 @@
+{
+  "sid": "scheduler__admin__search__s3_bucket_made_public_at_1767000000_9",
+  "search_name": "s3_bucket_made_public",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__s3_bucket_made_public_at_1767000000_9",
+  "result": {
+    "_time": "1767000000",
+    "alert_title": "S3 Bucket Public Exposure: dev-user",
+    "actor": "dev-user",
+    "exposure_types": "Public Bucket Policy Applied",
+    "buckets_exposed": "example-reports\nexample-exports",
+    "source_ips": "203.0.113.80",
+    "regions": "us-west-2",
+    "event_count": "2",
+    "risk_score": "75",
+    "first_seen": "1767000000",
+    "last_seen": "1767000100"
+  }
+}

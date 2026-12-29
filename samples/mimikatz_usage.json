@@ -1,0 +1,22 @@
+{
+  "sid": "scheduler__admin__search__mimikatz_usage_at_1767000000_5",
+  "search_name": "mimikatz_usage",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__mimikatz_usage_at_1767000000_5",
+  "result": {
+    "first_seen": "1767000000",
+    "last_seen": "1767000060",
+    "Computer": "wks-017.corp.example",
+    "users": "CORP\\jdoe",
+    "process_names": "C:\\Users\\Public\\m.exe",
+    "detection_types": [
+      "Mimikatz Command Line",
+      "Process Access to LSASS"
+    ],
+    "commands": "m.exe privilege::debug sekurlsa::logonpasswords exit",
+    "duration": "00:01:00",
+    "severity": "Critical",
+    "mitre_attack": "T1003.001 - LSASS Memory"
+  }
+}

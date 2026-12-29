@@ -3,12 +3,32 @@
   "nodes": [
     {
       "parameters": {
-        "inputSource": "passthrough"
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "severity",
+              "type": "string"
+            },
+            {
+              "name": "actions",
+              "type": "array"
+            },
+            {
+              "name": "incident_id",
+              "type": "string"
+            },
+            {
+              "name": "rule_id",
+              "type": "string"
+            }
+          ]
+        }
       },
       "id": "trigger-001",
       "name": "Execute Workflow Trigger",
       "type": "n8n-nodes-base.executeWorkflowTrigger",
-      "typeVersion": 1,
+      "typeVersion": 1.1,
       "position": [
         240,
         300
@@ -19,10 +39,14 @@
       "parameters": {
         "conditions": {
           "options": {
-            "caseSensitive": false
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
           },
           "conditions": [
             {
+              "id": "c1",
               "leftValue": "={{ $json.severity }}",
               "rightValue": "critical",
               "operator": {
@@ -30,13 +54,15 @@
                 "operation": "equals"
               }
             }
-          ]
-        }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
       },
       "id": "if-critical",
       "name": "Is Critical?",
       "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
+      "typeVersion": 2.2,
       "position": [
         460,
         300
@@ -44,7 +70,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Auto-execute all actions for Critical severity\n// Each action is dispatched via its type to the correct API\nconst input = $input.first().json;\nconst actions = input.actions || [];\nconst executed = [];\nconst failed = [];\n\n// We return the action list for downstream HTTP nodes to iterate.\n// The actual API calls happen in the subsequent loop.\nfor (const action of actions) {\n  executed.push({ ...action, status: 'queued_for_execution', auto: true });\n}\n\nreturn { incident_id: input.incident_id, rule_id: input.rule_id, queued_actions: executed, mode: 'AUTO_EXECUTE' };"
+        "jsCode": "// Critical severity: every action is a candidate for automatic execution\nconst input = $input.first().json;\nconst queued_actions = (input.actions || []).map(a => ({ ...a, auto: true }));\nreturn { incident_id: input.incident_id, rule_id: input.rule_id, queued_actions };"
       },
       "id": "code-critical-queue",
       "name": "Queue Critical Auto-Execute",
@@ -57,7 +83,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// For High severity: split into auto-execute vs approval-required\nconst input = $input.first().json;\nconst actions = input.actions || [];\nconst autoActions = actions.filter(a => a.auto_execute === true);\nconst approvalActions = actions.filter(a => a.auto_execute !== true);\n\nreturn {\n  incident_id: input.incident_id,\n  rule_id: input.rule_id,\n  auto_actions: autoActions,\n  approval_actions: approvalActions,\n  mode: 'HIGH_GATE'\n};"
+        "jsCode": "// Below Critical nothing is automatic: every action is listed in Slack for an analyst to decide\nconst input = $input.first().json;\nconst queued_actions = (input.actions || []).map(a => ({ ...a, auto: false }));\nreturn { incident_id: input.incident_id, rule_id: input.rule_id, queued_actions };"
       },
       "id": "code-high-split",
       "name": "Split High Severity Actions",
@@ -71,12 +97,15 @@
     {
       "parameters": {
         "fieldToSplitOut": "queued_actions",
-        "options": {}
+        "include": "allOtherFields",
+        "options": {
+          "destinationFieldName": "action"
+        }
       },
       "id": "split-critical-actions",
       "name": "Split Critical Actions",
-      "type": "n8n-nodes-base.splitInBatches",
-      "typeVersion": 3,
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
       "position": [
         900,
         180
@@ -84,26 +113,160 @@
     },
     {
       "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": false
-          },
-          "conditions": [
+        "rules": {
+          "values": [
             {
-              "leftValue": "={{ $json.type }}",
-              "rightValue": "edr_isolate",
-              "operator": {
-                "type": "string",
-                "operation": "equals"
-              }
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r0",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "edr_isolate",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "edr_isolate"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r1",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "revoke_sessions",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "revoke_sessions"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r2",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "firewall_block",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "firewall_block"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r3",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "ad_disable",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ad_disable"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r4",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "pagerduty_page",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "pagerduty_page"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "r5",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "s3_block_public_access",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "s3_block_public_access"
             }
           ]
-        }
+        },
+        "options": {}
       },
       "id": "switch-action-type",
       "name": "Route by Action Type",
       "type": "n8n-nodes-base.switch",
-      "typeVersion": 3,
+      "typeVersion": 3.2,
       "position": [
         1120,
         180
@@ -112,23 +275,23 @@
     },
     {
       "parameters": {
-        "url": "=https://YOUR-EDR-API/v1/endpoints/{{ $json.params.host_ip }}/isolate",
+        "url": "=https://YOUR-EDR-API/v1/endpoints/{{ encodeURIComponent($json.params.host) }}/isolate",
         "method": "POST",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "contentType": "json",
-        "body": {
-          "reason": "=Automated containment: {{ $json.incident_id }}",
-          "comment": "=n8n SOAR auto-isolation for rule {{ $json.rule_id }}"
-        },
         "options": {
           "response": {
             "response": {
-              "neverError": true
+              "neverError": true,
+              "fullResponse": true
             }
-          }
-        }
+          },
+          "timeout": 15000
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ reason: 'Automated containment: ' + $json.incident_id, comment: 'n8n SOAR auto-isolation for rule ' + $json.rule_id }) }}"
       },
       "id": "http-edr-isolate",
       "name": "EDR: Isolate Host",
@@ -144,20 +307,24 @@
           "name": "EDR API Key"
         }
       },
-      "notes": "Replace URL with your EDR API endpoint (CrowdStrike, SentinelOne, Defender etc.)"
+      "notes": "PLACEHOLDER: generic URL and body. Replace with your EDR vendor's API (CrowdStrike, SentinelOne, Defender etc.)",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "url": "=https://graph.microsoft.com/v1.0/users/{{ $json.params.user_upn }}/revokeSignInSessions",
+        "url": "=https://graph.microsoft.com/v1.0/users/{{ encodeURIComponent($json.params.user_upn) }}/revokeSignInSessions",
         "method": "POST",
-        "authentication": "oAuth2Api",
+        "authentication": "genericCredentialType",
         "options": {
           "response": {
             "response": {
-              "neverError": true
+              "neverError": true,
+              "fullResponse": true
             }
-          }
-        }
+          },
+          "timeout": 15000
+        },
+        "genericAuthType": "oAuth2Api"
       },
       "id": "http-revoke-sessions",
       "name": "Microsoft Graph: Revoke Sessions",
@@ -172,28 +339,29 @@
           "id": "ms-graph-oauth",
           "name": "Microsoft Graph OAuth2"
         }
-      }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Real Microsoft Graph endpoint. Needs the user's UPN, so on-prem account names will return 404."
     },
     {
       "parameters": {
-        "url": "=https://YOUR-FIREWALL-API/v1/blocklist",
+        "url": "https://YOUR-FIREWALL-API/v1/blocklist",
         "method": "POST",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "contentType": "json",
-        "body": {
-          "ip": "={{ $json.params.src_ip }}",
-          "ttl_hours": "={{ $json.params.ttl_hours || 24 }}",
-          "comment": "=n8n auto-block: {{ $json.incident_id }}"
-        },
         "options": {
           "response": {
             "response": {
-              "neverError": true
+              "neverError": true,
+              "fullResponse": true
             }
-          }
-        }
+          },
+          "timeout": 15000
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ip: $json.params.src_ip, ttl_hours: $json.params.ttl_hours || 24, comment: 'n8n auto-block: ' + $json.incident_id }) }}"
       },
       "id": "http-firewall-block",
       "name": "Firewall: Block IP",
@@ -209,27 +377,28 @@
           "name": "Firewall API Key"
         }
       },
-      "notes": "Replace with your firewall/NGFW management API (Palo Alto, Fortinet, etc.)"
+      "notes": "PLACEHOLDER: generic URL and body. Replace with your firewall/NGFW management API (Palo Alto, Fortinet, etc.)",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "url": "=https://YOUR-AD-API/v1/users/{{ $json.params.username }}/disable",
+        "url": "=https://YOUR-AD-API/v1/users/{{ encodeURIComponent($json.params.username) }}/disable",
         "method": "POST",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "contentType": "json",
-        "body": {
-          "reason": "=Automated containment: {{ $json.incident_id }}",
-          "disabled_by": "n8n-soar"
-        },
         "options": {
           "response": {
             "response": {
-              "neverError": true
+              "neverError": true,
+              "fullResponse": true
             }
-          }
-        }
+          },
+          "timeout": 15000
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ reason: 'Automated containment: ' + $json.incident_id, disabled_by: 'n8n-soar' }) }}"
       },
       "id": "http-ad-disable",
       "name": "AD: Disable Account",
@@ -245,37 +414,36 @@
           "name": "AD API Key"
         }
       },
-      "notes": "Replace with your AD management API or Microsoft Graph /users/{id} PATCH with accountEnabled: false"
+      "notes": "PLACEHOLDER: generic URL and body. Replace with your AD management API or Microsoft Graph PATCH /users/{id} with accountEnabled: false",
+      "onError": "continueRegularOutput"
     },
     {
       "parameters": {
-        "url": "=https://api.pagerduty.com/incidents",
+        "url": "https://api.pagerduty.com/incidents",
         "method": "POST",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "contentType": "json",
-        "body": {
-          "incident": {
-            "type": "incident",
-            "title": "=SECURITY: {{ $json.rule_id }} \u2014 {{ $json.incident_id }}",
-            "service": {
-              "id": "YOUR_PAGERDUTY_SERVICE_ID",
-              "type": "service_reference"
-            },
-            "urgency": "high",
-            "body": {
-              "type": "incident_body",
-              "details": "=Auto-escalated from n8n SOAR. Incident: {{ $json.incident_id }}"
-            }
-          }
-        },
         "options": {
           "response": {
             "response": {
-              "neverError": true
+              "neverError": true,
+              "fullResponse": true
             }
-          }
+          },
+          "timeout": 15000
+        },
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ incident: { type: 'incident', title: 'SECURITY: ' + $json.rule_id + ' — ' + $json.incident_id, service: { id: 'YOUR_PAGERDUTY_SERVICE_ID', type: 'service_reference' }, urgency: 'high', body: { type: 'incident_body', details: 'Auto-escalated from n8n SOAR. Incident: ' + $json.incident_id } } }) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "From",
+              "value": "YOUR_PAGERDUTY_EMAIL"
+            }
+          ]
         }
       },
       "id": "http-pagerduty",
@@ -291,7 +459,130 @@
           "id": "pagerduty-api-key",
           "name": "PagerDuty API Key"
         }
-      }
+      },
+      "onError": "continueRegularOutput",
+      "notes": "Real PagerDuty REST API. Credential header: Authorization: Token token=<key>. The From header must be the email of a PagerDuty user."
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://s3.{{ $json.params.region }}.amazonaws.com/{{ $json.params.bucket }}?publicAccessBlock",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "aws",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/xml",
+        "body": "<PublicAccessBlockConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><BlockPublicAcls>true</BlockPublicAcls><IgnorePublicAcls>true</IgnorePublicAcls><BlockPublicPolicy>true</BlockPublicPolicy><RestrictPublicBuckets>true</RestrictPublicBuckets></PublicAccessBlockConfiguration>",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-MD5",
+              "value": "Ia4HDf0jO6tNT32up/hopw=="
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "fullResponse": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "http-s3-block-public",
+      "name": "S3: Block Public Access (AUTO)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1360,
+        700
+      ],
+      "credentials": {
+        "aws": {
+          "id": "aws-credential",
+          "name": "AWS"
+        }
+      },
+      "notes": "S3 PutPublicAccessBlock, signed by the n8n AWS credential. Content-MD5 is the hash of the fixed body: recompute it if the body changes.",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── CONTAINMENT SETTINGS — edit these ────────────────────────────\n// false = dry run: actions are planned and reported in Slack, but no containment API is called.\nconst AUTO_CONTAINMENT = false;\n// Hosts, IPs, accounts and buckets that must never be contained automatically (short or full names).\nconst PROTECTED_ASSETS = ['dc01', 'administrator', 'krbtgt', 'n8n', 'splunk'];\n// ─────────────────────────────────────────────────────────────────\n\nconst HOST = /^[a-z0-9]([a-z0-9.-]{0,252}[a-z0-9])?$/i;\nconst IPV4 = /^(\\d{1,3}\\.){3}\\d{1,3}$/;\nconst PRIVATE = /^(0|10|127|169\\.254|192\\.168|172\\.(1[6-9]|2\\d|3[01])|100\\.(6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])|22[4-9]|2[3-5]\\d)\\./;\nconst ACCOUNT = /^[\\w.$@-]{1,256}$/;\n// Built-in and machine accounts show up in logon searches and must not be disabled\nconst BUILTIN = /^(system|local service|network service|anonymous logon|dwm-\\d+|umfd-\\d+)$|\\$$/i;\n// Missing fields must never become a containment target\nconst MISSING = /^(|-|unknown|unknown_actor|null|undefined|none|n\\/a|not in alert)$/i;\n\n// type -> the parameter it acts on and what a valid value looks like\nconst TYPES = {\n  edr_isolate: { param: 'host', valid: v => HOST.test(v) },\n  firewall_block: { param: 'src_ip', valid: v => IPV4.test(v) && !PRIVATE.test(v) },\n  ad_disable: { param: 'username', valid: v => ACCOUNT.test(v) && !BUILTIN.test(v) },\n  revoke_sessions: { param: 'user_upn', valid: v => ACCOUNT.test(v) && !BUILTIN.test(v) },\n  s3_block_public_access: { param: 'bucket', valid: v => /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(v) },\n  pagerduty_page: null // a notification, not containment: always sent\n};\n\nconst bare = v => String(v ?? '').split('\\\\').pop().toLowerCase();       // CORP\\jdoe -> jdoe\nconst short = v => (IPV4.test(v) ? v : v.split('@')[0].split('.')[0]);   // dc01.corp.example -> dc01\nconst isProtected = v => PROTECTED_ASSETS.map(bare).some(p => p === bare(v) || p === short(bare(v)));\n\nreturn $input.all().map(({ json }) => {\n  const a = { ...json.action, params: { ...json.action.params }, incident_id: json.incident_id, rule_id: json.rule_id };\n  const spec = TYPES[a.type];\n  a.target = '';\n  if (spec) {\n    a.target = String(a.params[spec.param] ?? '').split('\\\\').pop();\n    a.params[spec.param] = a.target;\n  }\n\n  let status = 'execute';\n  let detail = '';\n  if (!Object.hasOwn(TYPES, a.type)) [status, detail] = ['manual', 'no API call exists for this action'];\n  else if (!a.auto) [status, detail] = ['needs_approval', 'not auto-executed at this severity'];\n  else if (spec && (MISSING.test(a.target) || !spec.valid(a.target))) [status, detail] = ['skipped', `no valid ${spec.param} in alert`];\n  else if (spec && isProtected(a.target)) [status, detail] = ['blocked', 'protected asset'];\n  else if (spec && !AUTO_CONTAINMENT) [status, detail] = ['dry_run', 'auto-containment is off'];\n\n  return { json: { ...a, status, detail } };\n});"
+      },
+      "id": "code-guardrails",
+      "name": "Containment Guardrails",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        340
+      ],
+      "notes": "Dry-run switch and protected asset list are at the top of this node."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "execute",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-execute",
+      "name": "Execute?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        900,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 7,
+        "options": {}
+      },
+      "id": "merge-results",
+      "name": "Collect Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1600,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Report what actually happened to each action. Only a 2xx reply counts as done.\nconst NODES = {\n  edr_isolate: 'EDR: Isolate Host',\n  revoke_sessions: 'Microsoft Graph: Revoke Sessions',\n  firewall_block: 'Firewall: Block IP',\n  ad_disable: 'AD: Disable Account',\n  pagerduty_page: 'PagerDuty: Create Incident',\n  s3_block_public_access: 'S3: Block Public Access (AUTO)'\n};\nconst seen = {};\nconst containment_results = $('Containment Guardrails').all().map(({ json: a }) => {\n  let { status, detail } = a;\n  if (status === 'execute') {\n    const i = seen[a.type] ?? 0;\n    seen[a.type] = i + 1;\n    const node = $(NODES[a.type]);\n    const reply = node.isExecuted ? node.all()[i]?.json : undefined;\n    const ok = reply?.statusCode >= 200 && reply?.statusCode < 300;\n    status = ok ? 'done' : 'failed';\n    detail = reply?.statusCode ? `HTTP ${reply.statusCode}` : 'no response from API';\n  }\n  return { id: a.id, type: a.type, label: a.label, target: a.target, status, detail };\n});\nreturn { containment_results };"
+      },
+      "id": "code-summarize",
+      "name": "Summarize Containment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        400
+      ]
     }
   ],
   "connections": {
@@ -339,7 +630,7 @@
       "main": [
         [
           {
-            "node": "Route by Action Type",
+            "node": "Containment Guardrails",
             "type": "main",
             "index": 0
           }
@@ -382,6 +673,130 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "S3: Block Public Access (AUTO)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split High Severity Actions": {
+      "main": [
+        [
+          {
+            "node": "Split Critical Actions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Containment Guardrails": {
+      "main": [
+        [
+          {
+            "node": "Execute?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute?": {
+      "main": [
+        [
+          {
+            "node": "Route by Action Type",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Collect Results",
+            "type": "main",
+            "index": 6
+          }
+        ]
+      ]
+    },
+    "EDR: Isolate Host": {
+      "main": [
+        [
+          {
+            "node": "Collect Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Microsoft Graph: Revoke Sessions": {
+      "main": [
+        [
+          {
+            "node": "Collect Results",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Firewall: Block IP": {
+      "main": [
+        [
+          {
+            "node": "Collect Results",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "AD: Disable Account": {
+      "main": [
+        [
+          {
+            "node": "Collect Results",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "PagerDuty: Create Incident": {
+      "main": [
+        [
+          {
+            "node": "Collect Results",
+            "type": "main",
+            "index": 4
+          }
+        ]
+      ]
+    },
+    "S3: Block Public Access (AUTO)": {
+      "main": [
+        [
+          {
+            "node": "Collect Results",
+            "type": "main",
+            "index": 5
+          }
+        ]
+      ]
+    },
+    "Collect Results": {
+      "main": [
+        [
+          {
+            "node": "Summarize Containment",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     }
@@ -390,7 +805,7 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "description": "Shared containment dispatcher. Accepts { severity, actions: [{ id, type, label, params, auto_execute }], incident_id, rule_id }. Action types: edr_isolate (params: host_ip), revoke_sessions (params: user_upn), firewall_block (params: src_ip, ttl_hours), ad_disable (params: username), pagerduty_page. Critical \u2192 auto-executes all. High \u2192 auto-executes actions with auto_execute:true, queues others as Slack approval buttons. Replace YOUR-EDR-API and YOUR-FIREWALL-API with your actual endpoints."
+    "description": "Shared containment dispatcher. Accepts { severity, actions: [{ id, type, label, params }], incident_id, rule_id } and returns { containment_results: [{ id, type, label, target, status, detail }] }. Critical: actions are automatic. Below Critical: actions are listed for an analyst. Every action passes 'Containment Guardrails' first: dry-run switch (dry run by default), protected asset list, target validation. Action types: edr_isolate (host), revoke_sessions (user_upn), firewall_block (src_ip, ttl_hours), ad_disable (username), s3_block_public_access (bucket, region), pagerduty_page."
   },
   "id": "2c735cda"
 }

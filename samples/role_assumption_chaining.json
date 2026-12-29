@@ -1,0 +1,32 @@
+{
+  "sid": "scheduler__admin__search__role_assumption_chaining_at_1767000000_8",
+  "search_name": "role_assumption_chaining",
+  "app": "search",
+  "owner": "admin",
+  "results_link": "https://splunk.example.com:8000/app/search/@go?sid=scheduler__admin__search__role_assumption_chaining_at_1767000000_8",
+  "result": {
+    "_time": "1767000000",
+    "alert_title": "Role Assumption Chain Detected: ci-user",
+    "actor": "ci-user",
+    "actor_type": "IAMUser",
+    "actor_account": "111122223333",
+    "assume_count": "4",
+    "distinct_roles": "3",
+    "distinct_accounts": "2",
+    "roles_assumed": [
+      "arn:aws:iam::111122223333:role/build",
+      "arn:aws:iam::444455556666:role/deploy",
+      "arn:aws:iam::444455556666:role/admin"
+    ],
+    "target_accounts": [
+      "111122223333",
+      "444455556666"
+    ],
+    "session_names": "s1",
+    "cross_account_hops": "2",
+    "source_ips": "203.0.113.80",
+    "risk_score": "70",
+    "first_seen": "1767000000",
+    "last_seen": "1767000400"
+  }
+}

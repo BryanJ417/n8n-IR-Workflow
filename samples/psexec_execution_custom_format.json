@@ -1,0 +1,18 @@
+{
+  "rule_id": "psexec_execution",
+  "severity": "high",
+  "timestamp": "2026-12-29T09:20:00Z",
+  "fields": {
+    "Computer": "srv-app02.corp.example",
+    "src_ip": "10.20.4.17",
+    "users": [
+      "CORP\\jdoe"
+    ],
+    "detection_methods": [
+      "Service Creation"
+    ],
+    "commands": [
+      "psexec \\\\srv-app02 cmd.exe"
+    ]
+  }
+}
